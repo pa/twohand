@@ -1,0 +1,9 @@
+{
+  "api": 1,
+  "id": "agents",
+  "name": "Agents",
+  "version": "1.0.0",
+  "description": "Your running AI agents, the ones that need you first. Pick one to jump to its terminal.",
+  "icon": "sparkles",
+  "run": ["main.py"]
+}
