@@ -18,6 +18,31 @@ public struct Span: Equatable, Sendable {
         self.init(cols: min(c, c2)...max(c, c2), rows: min(r, r2)...max(r, r2), grid: grid)
     }
 
+    /// Twelfths hold every place on the other grids, so a window can be resized from any of them.
+    static let fine = 12
+
+    /// The closest place in twelfths to where a window is.
+    public init(closestTo f: CGRect, in screen: CGRect, padding: CGFloat) {
+        let area = screen.insetBy(dx: padding / 2, dy: padding / 2), f = f.insetBy(dx: -padding / 2, dy: -padding / 2), n = Self.fine
+        func cells(_ a: CGFloat, _ b: CGFloat, _ length: CGFloat) -> ClosedRange<Int> {
+            let first = min(n - 1, max(0, Int((a / length * CGFloat(n)).rounded())))
+            return first...min(n - 1, max(first, Int((b / length * CGFloat(n)).rounded()) - 1))
+        }
+        self.init(cols: cells(f.minX - area.minX, f.maxX - area.minX, area.width), rows: cells(f.minY - area.minY, f.maxY - area.minY, area.height), grid: n)
+    }
+
+    /// Moves the edges that face the rest of the screen, in twelfths. Edges at the side of the screen stay there.
+    func resized(right: Int, down: Int) -> Span {
+        let k = Self.fine / grid, last = Self.fine - 1, least = 3
+        func move(_ r: ClosedRange<Int>, _ n: Int) -> ClosedRange<Int> {
+            let a = r.lowerBound * k, b = (r.upperBound + 1) * k - 1
+            if n == 0 { return a...b }
+            let movesFirst = b == last && (a > 0 || n > 0)
+            return movesFirst ? min(max(0, a + n), max(a, b - least + 1))...b : a...max(min(last, b + n), min(b, a + least - 1))
+        }
+        return Span(cols: move(cols, right), rows: move(rows, down), grid: Self.fine)
+    }
+
     /// `screen` uses a top-left origin. The padding is the same between windows and at the screen edges.
     public func frame(in screen: CGRect, padding: CGFloat = 0) -> CGRect {
         let area = screen.insetBy(dx: padding / 2, dy: padding / 2)
@@ -60,7 +85,7 @@ public struct Span: Equatable, Sendable {
     /// On whole cells of any grid, but not the whole screen. The tolerance allows for other apps' gaps,
     /// and for windows that only resize in steps, such as terminals.
     static func isTile(_ f: CGRect, in screen: CGRect, padding: CGFloat, tolerance: CGFloat = 16) -> Bool {
-        for grid in 2...4 {
+        for grid in [2, 3, 4, fine] {
             for s in all(grid: grid) where s.cols.count < grid || s.rows.count < grid {
                 let s = s.frame(in: screen, padding: padding)
                 if max(abs(s.minX - f.minX), abs(s.maxX - f.maxX), abs(s.minY - f.minY), abs(s.maxY - f.maxY)) <= tolerance { return true }

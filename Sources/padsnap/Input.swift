@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import CMultitouch
 import PadKit
 
@@ -14,18 +15,18 @@ final class Input {
     private var enabled = true, paused = false
     private var touched = false
     private var buttonDown = false
-    private var swallowedButtons = Set<Int64>()
+    private var swallowedButtons = Set<Int64>(), swallowedKeys = Set<Int>()
+    /// While a hotkey is being recorded, every key goes here instead, even ones macOS would act on, such as Command-Space.
+    var onRecord: ((NSEvent) -> Void)?
     private var swallowClicksUntil = 0.0
     private var slowest = 0.0 // seconds spent on one event
     private var tap: CFMachPort?
     private var devices: [AnyObject] = []
 
-    private static let escKey: Int64 = 53, zKey: Int64 = 6
-    /// Left and right key codes.
-    private static let codes: [(Keys, [CGKeyCode])] = [(.fn, [63]), (.control, [59, 62]), (.option, [58, 61]), (.shift, [56, 60]), (.command, [55, 54])]
+    private static let escKey: Int64 = 53
 
     func start() -> Bool {
-        let types: [CGEventType] = [.flagsChanged, .keyDown, .mouseMoved, .scrollWheel,
+        let types: [CGEventType] = [.flagsChanged, .keyDown, .keyUp, .mouseMoved, .scrollWheel,
                                     .leftMouseDown, .leftMouseUp, .leftMouseDragged,
                                     .rightMouseDown, .rightMouseUp, .rightMouseDragged]
         let mask = types.reduce(CGEventMask(0)) { $0 | 1 << $1.rawValue }
@@ -66,7 +67,14 @@ final class Input {
         if on { emit(machine.cancel()) }
     }
 
-    func setHotkeys(_ all: [Keys: Mode]) { lock.lock(); machine.hotkeys = all; lock.unlock() }
+    func setHotkeys(_ all: [Hotkey: Mode], hand: Hand) {
+        lock.lock(); defer { lock.unlock() }
+        if hand != machine.hand { emit(machine.cancel()) }
+        machine.hotkeys = all; machine.hand = hand
+    }
+
+    /// Where the window is, so two fingers can resize it from there.
+    func setCurrent(_ span: Span?) { lock.lock(); machine.current = span; lock.unlock() }
 
     func enter(_ mode: Mode) { lock.lock(); machine.enter(mode); lock.unlock() }
 
@@ -75,7 +83,9 @@ final class Input {
     /// Ends a session whose key-up never arrived, for example after a password field took over the keyboard.
     func endIfKeyReleased() {
         lock.lock(); defer { lock.unlock() }
-        let up = Self.codes.contains { key, codes in machine.held.contains(key) && !codes.contains { CGEventSource.keyState(.hidSystemState, key: $0) } }
+        let up = Keys.codes(for: machine.hand).contains { m in machine.held.modifiers.contains(m.key) && !m.codes.contains { CGEventSource.keyState(.hidSystemState, key: CGKeyCode($0)) } }
+            // A key we caught always reads as up, so ask instead whether its key-up can still reach us.
+            || machine.held.key != nil && IsSecureEventInputEnabled()
         if machine.isActive && up { emit(machine.cancel()) }
     }
 
@@ -113,28 +123,50 @@ final class Input {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            if machine.held.key != nil { emit(machine.cancel()) } // its key-up may be lost
+            swallowedKeys = []
             return false
         case .flagsChanged:
-            let keys = Keys(event.flags)
+            let keys = Keys(flags: event.flags.rawValue, hand: machine.hand)
             if machine.isActive {
                 // Tap-to-click can fire just after the finger lifts.
-                if touched && !keys.isSuperset(of: machine.held) { swallowClicksUntil = now + 0.3 }
+                if touched && !keys.isSuperset(of: machine.held.modifiers) { swallowClicksUntil = now + 0.3 }
             } else {
                 touched = false
-                if !enabled || paused || buttonDown { return false }
+                if !enabled || paused || buttonDown { machine.modifiers = keys; return false }
             }
             emit(machine.keys(keys))
             return false
         case .keyDown:
+            let code = event.getIntegerValueField(.keyboardEventKeycode), again = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+            if again && swallowedKeys.contains(Int(code)) { return true }
+            if paused {
+                swallowedKeys.insert(Int(code))
+                if let copy = event.copy() { DispatchQueue.main.async { NSEvent(cgEvent: copy).map { self.onRecord?($0) } } }
+                return true
+            }
+            let wasActive = machine.isActive
+            if enabled, !again, !buttonDown, let effects = machine.keyDown(Int(code)) {
+                if !wasActive { touched = false }
+                swallowedKeys.insert(Int(code))
+                emit(effects)
+                return true
+            }
             guard machine.isActive else { return false }
-            let code = event.getIntegerValueField(.keyboardEventKeycode)
-            if code == Self.zKey, let effects = machine.undo() {
-                if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { emit(effects) }
+            if Int(code) == Hotkey.undoKey(machine.hand), let effects = machine.undo() {
+                if !again { emit(effects) }
+                swallowedKeys.insert(Int(code))
                 return true
             }
             // Any other key ends the session, so Fn+arrow and similar still work. Only Esc is consumed.
             emit(machine.cancel())
+            if code == Self.escKey { swallowedKeys.insert(Int(code)) }
             return code == Self.escKey
+        case .keyUp:
+            let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
+            if touched && machine.isActive && machine.held.key == code { swallowClicksUntil = now + 0.3 }
+            emit(machine.keyUp(code))
+            return swallowedKeys.remove(code) != nil
         case .leftMouseDown, .rightMouseDown:
             if machine.isActive || now < swallowClicksUntil {
                 swallowedButtons.insert(event.getIntegerValueField(.mouseEventButtonNumber))
@@ -150,12 +182,5 @@ final class Input {
         default:
             return machine.isActive
         }
-    }
-}
-
-private extension Keys {
-    init(_ f: CGEventFlags) {
-        self = []
-        for (flag, key) in [(CGEventFlags.maskSecondaryFn, Keys.fn), (.maskControl, .control), (.maskAlternate, .option), (.maskShift, .shift), (.maskCommand, .command)] where f.contains(flag) { insert(key) }
     }
 }

@@ -11,7 +11,10 @@ final class App: NSObject, NSApplicationDelegate {
     private let ax = DispatchQueue(label: "padsnap.ax", qos: .userInteractive)
     private var statusItem: NSStatusItem!
     private var toggle: NSMenuItem!
-    private var settingsWindow: NSWindow?
+    private var settingsWindow: NSWindow?, setupWindow: NSWindow?
+    private var setup: Setup?
+    /// On the practice step, gestures go to the setup window and nothing else moves.
+    private var practicing: Bool { setup?.step == .practice && setupWindow?.isKeyWindow == true }
 
     // Set when a hotkey goes down, so the target cannot change mid-gesture.
     private var pid: pid_t = 0
@@ -53,15 +56,15 @@ final class App: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { self?.useSettings() }
         }
         useSettings()
-        if settings.isFirstLaunch { openSettings() }
-
-        AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+        if !settings.isSetUp { openSetup() } else {
+            AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+        }
         waitForAccess()
     }
 
     private func useSettings() {
         Input.shared.setGrid(settings.grid)
-        Input.shared.setHotkeys(settings.modes)
+        Input.shared.setHotkeys(settings.modes, hand: settings.hand)
         if settings.previews && !previewsWereOn && !Previews.allowed { askForPreviews() }
         previewsWereOn = settings.previews
     }
@@ -69,7 +72,7 @@ final class App: NSObject, NSApplicationDelegate {
 
     @objc private func openSettings() {
         if settingsWindow == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView()))
+            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView { [weak self] in self?.openSetup(hand: $0) }))
             w.title = "Padsnap Settings"
             w.styleMask = [.titled, .closable, .miniaturizable]
             w.isReleasedWhenClosed = false
@@ -80,9 +83,32 @@ final class App: NSObject, NSApplicationDelegate {
         settingsWindow?.makeKeyAndOrderFront(nil)
     }
 
+    private func openSetup(hand: Hand? = nil) {
+        let setup = Setup()
+        if settings.isSetUp { setup.step = .hand }
+        if let hand { setup.hand = hand; setup.step = .hotkeys }
+        self.setup = setup
+        let view = SetupView(setup: setup, allowPreviews: { [weak self] in self?.askForPreviews() }) { [weak self] in
+            self?.settings.isSetUp = true
+            self?.setupWindow?.close()
+        }
+        if setupWindow == nil {
+            let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: true)
+            w.title = "Set Up Padsnap"
+            w.titlebarAppearsTransparent = true; w.titleVisibility = .hidden
+            w.isReleasedWhenClosed = false
+            setupWindow = w
+        }
+        let isNew = setupWindow?.isVisible == false
+        setupWindow?.contentViewController = NSHostingController(rootView: view)
+        if isNew { setupWindow?.center() }
+        NSApp.activate(ignoringOtherApps: true)
+        setupWindow?.makeKeyAndOrderFront(nil)
+    }
+
     /// Opening Padsnap again while it runs is the way in when the menu bar is full.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        openSettings()
+        if settings.isSetUp { openSettings() } else if setupWindow?.isVisible != true { openSetup() }
         return false
     }
 
@@ -147,10 +173,12 @@ final class App: NSObject, NSApplicationDelegate {
             if i == places.count { showMore() } else if let f = places[i] { enter(f) }
         case .tidy: tidy()
         case .undo:
+            tick()
+            if practicing { return }
             let old = undo
             undo = []
-            tick()
             ax.async { old.forEach { Windows.setFrame($0.window, $0.frame) } }
+            measure()
         case .close: close()
         case .hide:
             close()
@@ -164,6 +192,7 @@ final class App: NSObject, NSApplicationDelegate {
         session += 1
         entries = nil; pair = nil; loading = false; pictures = [:]; asked = []
         screen = NSScreen.main ?? NSScreen.screens[0]
+        Input.shared.setCurrent(practicing ? setup?.place : nil)
         aim(at: NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)
     }
 
@@ -218,6 +247,7 @@ final class App: NSObject, NSApplicationDelegate {
                 }
                 guard self.session == current, self.pid == pid else { return }
                 self.target = w
+                self.measure()
                 if let frame, let s = Self.screen(for: frame), s != self.screen {
                     self.screen = s
                     if self.visible { self.overlay.begin(on: s, grid: self.settings.grid, padding: self.padding, pad: self.mode == .windows) }
@@ -273,8 +303,9 @@ final class App: NSObject, NSApplicationDelegate {
         UserDefaults.standard.set(used, forKey: "used")
     }
 
-    private func show(_ source: CardSource) {
+    private func show(_ wanted: CardSource) {
         tick()
+        let source = practicing && !(wanted is AllFeatures) ? PracticeCards(id: wanted.id) : wanted
         // From the app cards, the window cards belong to the app in front, even though it is not active yet.
         let front = entries.flatMap { $0.indices.contains(selected) ? $0[selected].pid : nil } ?? pid
         request += 1; loading = true; early = 0
@@ -348,6 +379,7 @@ final class App: NSObject, NSApplicationDelegate {
             return
         }
         if keyIsDown { close() }
+        if practicing { setup?.opened = entry.card.title; return }
         if let first = pair, entry.pid != nil, !same(first, entry) { pair = nil; sideBySide(first, entry); return }
         pair = nil
         switch entry.pick {
@@ -409,7 +441,22 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Tells the gestures where the window is now.
+    private func measure() {
+        guard !practicing, let w = target else { return }
+        let area = Self.flip(screen.visibleFrame), padding = padding, current = session
+        ax.async {
+            let span = Windows.frame(w).map { Span(closestTo: $0, in: area, padding: padding) }
+            DispatchQueue.main.async { if self.session == current { Input.shared.setCurrent(span) } }
+        }
+    }
+
     private func snap(_ span: Span) {
+        if practicing {
+            setup?.place = span; setup?.placed = true
+            Input.shared.setCurrent(span)
+            return
+        }
         placements += 1 // a pick still in progress must not fill over this
         guard let w = target else { NSSound.beep(); return }
         let area = Self.flip(screen.visibleFrame), want = span.frame(in: area, padding: padding), usable = area.insetBy(dx: padding, dy: padding)
@@ -421,10 +468,12 @@ final class App: NSObject, NSApplicationDelegate {
             log.notice("placed want \(NSStringFromRect(want), privacy: .public) got \(NSStringFromRect(got), privacy: .public)")
             DispatchQueue.main.async { self.undo = [(w, old)] }
         }
+        measure()
     }
 
     /// Gives every visible window on this screen exact padding, in the place closest to where it is.
     private func tidy() {
+        if practicing { return }
         placements += 1
         let area = Self.flip(screen.visibleFrame), padding = padding, grid = settings.grid, usable = area.insetBy(dx: padding, dy: padding)
         tick()
@@ -434,6 +483,7 @@ final class App: NSObject, NSApplicationDelegate {
             log.notice("tidied \(old.count, privacy: .public) of \(all.count, privacy: .public) windows")
             if !old.isEmpty { DispatchQueue.main.async { self.undo = old } }
         }
+        measure()
     }
 
     private func tick() { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }

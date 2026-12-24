@@ -14,6 +14,7 @@ enum PluginActions {
             let p = try Plugin(folder: folder)
             guard approve(p, from: "the folder \(p.folder.path)", commit: nil, button: "Add") else { return }
             try store.addFolder(folder)
+            askForHotkey(p)
         }
     }
 
@@ -45,7 +46,7 @@ enum PluginActions {
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         report {
             try store.remove(feature.id)
-            Settings.shared.setHotkey(nil, for: feature.id)
+            Settings.shared.hotkeys[feature.id] = nil
         }
     }
 
@@ -56,9 +57,17 @@ enum PluginActions {
                     store.discard(got.plugin)
                     return
                 }
-                do { try store.install(got.plugin, from: got.source, replacing: old) } catch { store.discard(got.plugin); throw error }
+                do {
+                    try store.install(got.plugin, from: got.source, replacing: old)
+                    if old == nil { askForHotkey(got.plugin) }
+                } catch { store.discard(got.plugin); throw error }
             }
         }
+    }
+
+    /// Starts recording in the new row of the settings page. Esc leaves it unset.
+    private static func askForHotkey(_ p: Plugin) {
+        DispatchQueue.main.async { Settings.shared.recording = p.manifest.id }
     }
 
     private static func approve(_ p: Plugin, from: String, commit: String?, button: String) -> Bool {

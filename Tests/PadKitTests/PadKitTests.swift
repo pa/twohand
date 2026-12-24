@@ -6,7 +6,7 @@ final class PadKitTests: XCTestCase {
     /// fn: windows, fn+control: switcher, fn+option: launcher, fn+shift: a plugin.
     func machine() -> GestureMachine {
         var m = GestureMachine()
-        m.hotkeys = [.fn: .windows, [.fn, .control]: .switcher, [.fn, .option]: .launcher, [.fn, .shift]: .cards("agents")]
+        m.hotkeys = [Hotkey(.fn): .windows, Hotkey([.fn, .control]): .switcher, Hotkey([.fn, .option]): .launcher, Hotkey([.fn, .shift]): .cards("agents")]
         return m
     }
     func held(_ keys: Keys) -> GestureMachine {
@@ -185,7 +185,63 @@ final class PadKitTests: XCTestCase {
             XCTAssertEqual(m.touches([t(0.1, 0.9)], at: 0), []); XCTAssertEqual(m.touches([], at: 1), [])
             XCTAssertEqual(m.keys([]), [])
         }
-        XCTAssertTrue(Keys.fn.isUsable); XCTAssertFalse(Keys.shift.isUsable); XCTAssertTrue(([.control, .option] as Keys).isUsable)
+    }
+
+    func testWhichHotkeysAreAllowed() {
+        let w = 13, o = 31, l = Hand.left, r = Hand.right
+        for ok in [Hotkey(.fn), Hotkey([.fn, .control]), Hotkey(.fn, key: w), Hotkey([.fn, .shift], key: w), Hotkey(.fn, key: 49), Hotkey(.fn, key: 96)] { XCTAssertNil(ok.problem(l)) }
+        for bad in [Hotkey(.option), Hotkey([.control, .option], key: w), Hotkey([], key: 96), Hotkey(.fn, key: o), Hotkey(.fn, key: 6)] { XCTAssertNotNil(bad.problem(l)) }
+        XCTAssertNil(Hotkey(.fn, key: o).problem(r)); XCTAssertNotNil(Hotkey(.fn, key: w).problem(r)); XCTAssertNotNil(Hotkey(.fn, key: 44).problem(r))
+        XCTAssertEqual(Hotkey([.fn, .control], key: w).text(l) { _ in "w" }, "fn \u{2303} W")
+        XCTAssertEqual(Hotkey(.fn, key: 49).text(r) { _ in " " }, "right \u{2325} Space")
+        XCTAssertNotNil(Hotkey(.fn, key: 14).macOSUse(l)); XCTAssertNil(Hotkey(.fn, key: w).macOSUse(l))
+    }
+
+    func testMirroring() {
+        XCTAssertEqual(Hotkey(.fn).mirrored(to: .right), Hotkey(.fn))
+        XCTAssertEqual(Hotkey([.fn, .control], key: 13).mirrored(to: .right), Hotkey([.fn, .command], key: 31))
+        for key in Hotkey.reach(.left) {
+            let h = Hotkey(.fn, key: key), m = h.mirrored(to: .right)
+            XCTAssertEqual(m.mirrored(to: .left), h)
+            XCTAssertEqual(m.problem(.right) == nil, h.problem(.left) == nil)
+        }
+    }
+
+    func testReadingModifiers() {
+        XCTAssertEqual(Keys(flags: 0x800000 | 0x40000, hand: .left), [.fn, .control])
+        XCTAssertEqual(Keys(flags: 0x80000 | 0x40, hand: .left), .option)
+        XCTAssertEqual(Keys(flags: 0x80000 | 0x40, hand: .right), .fn)
+        XCTAssertEqual(Keys(flags: 0x80000 | 0x20 | 0x800000, hand: .right), .option) // left Option and Fn are not the right hand's
+    }
+
+    func testHotkeyWithAnotherKey() {
+        let w = 13
+        var m = machine(); m.hotkeys[Hotkey(.option, key: w)] = .switcher; m.hotkeys[Hotkey([], key: 96)] = .windows // the machine takes any keys
+        XCTAssertNil(m.keyDown(w)) // without Option it types
+        XCTAssertEqual(m.keys(.option), [])
+        XCTAssertNil(m.keyDown(1))
+        XCTAssertEqual(m.keyDown(w), [.ready(continuing: false)])
+        XCTAssertEqual(m.keyDown(w), []) // held down
+        XCTAssertEqual(m.touches([t(0.2, 0.5)], at: 0), [.begin(.switcher), .openList(.apps)]); _ = m.touches([], at: 1)
+        XCTAssertEqual(m.keyUp(1), [])
+        XCTAssertEqual(m.keyUp(w), [.choose, .hide]) // either key lets go
+        XCTAssertEqual(m.keyDown(w), [.ready(continuing: false)])
+        _ = m.touches([t(0.2, 0.5)], at: 2); _ = m.touches([], at: 3)
+        XCTAssertEqual(m.keys([]), [.choose, .hide])
+        XCTAssertEqual(m.keyUp(w), [])
+        // A single key, cancelled and then used again.
+        XCTAssertEqual(m.keyDown(96), [.ready(continuing: false)])
+        XCTAssertEqual(m.cancel(), [.hide])
+        XCTAssertNil(m.keyDown(96))
+        XCTAssertEqual(m.keyUp(96), [])
+        XCTAssertEqual(m.keyDown(96), [.ready(continuing: false)])
+        XCTAssertEqual(m.keyUp(96), [.hide])
+        // From modifiers alone to modifiers with a key, and back.
+        m.hotkeys[Hotkey(.fn, key: w)] = .launcher
+        XCTAssertEqual(m.keys(.fn), [.ready(continuing: false)])
+        XCTAssertEqual(m.keyDown(w), [.ready(continuing: true)])
+        XCTAssertEqual(m.keyUp(w), [.ready(continuing: true)])
+        XCTAssertEqual(m.keys([]), [.hide])
     }
 
     func testPressingKeysOneByOneOpensOnlyTheLast() {
@@ -193,7 +249,7 @@ final class PadKitTests: XCTestCase {
         XCTAssertEqual(m.keys([.fn, .control]), [.ready(continuing: true)])
         XCTAssertEqual(m.touches([t(0.2, 0.5)], at: 0), [.begin(.switcher), .openList(.apps)])
         // Through a combination that opens nothing.
-        m = machine(); m.hotkeys = [.fn: .windows, [.fn, .control, .option]: .switcher]
+        m = machine(); m.hotkeys = [Hotkey(.fn): .windows, Hotkey([.fn, .control, .option]): .switcher]
         _ = m.keys(.fn)
         XCTAssertEqual(m.keys([.fn, .control]), [.hide])
         XCTAssertEqual(m.keys([.fn, .control, .option]), [.ready(continuing: false)])
@@ -201,7 +257,7 @@ final class PadKitTests: XCTestCase {
     }
 
     func testAddingAKeyConfirmsAndHandsOver() {
-        var m = held([.fn, .control]); m.hotkeys[[.fn, .control, .option]] = .windows
+        var m = held([.fn, .control]); m.hotkeys[Hotkey([.fn, .control, .option])] = .windows
         _ = m.touches([t(0.2, 0.5)], at: 0)
         XCTAssertEqual(m.keys([.fn, .control, .option]), []) // not under a finger
         XCTAssertEqual(m.keys([.fn, .control]), [])
@@ -278,11 +334,50 @@ final class PadKitTests: XCTestCase {
         var m = machine()
         XCTAssertNil(m.undo())
         m = held([.fn, .option]); XCTAssertNil(m.undo())
-        m = machine(); m.hotkeys = [[.command, .shift]: .windows]
-        _ = m.keys([.command, .shift])
-        XCTAssertNil(m.undo()) // this is Redo in other apps
-        _ = m.touches([t(0.5, 0.5)], at: 0); _ = m.touches([], at: 1)
+    }
+
+    func testTwoFingerSlideResizes() {
+        func two(_ x: Double, _ y: Double) -> [Touch] { [t(x, y), t(x + 0.2, y, 2)] }
+        func f(_ c: ClosedRange<Int>, _ r: ClosedRange<Int>) -> Span { Span(cols: c, rows: r, grid: 12) }
+        let mm = 1 / 122.0
+        var m = armed(); m.current = f(0...5, 0...11) // left half
+        XCTAssertEqual(m.touches(two(0.3, 0.5), at: 0), [.clearPreview])
+        XCTAssertEqual(m.touches(two(0.3 + 3 * mm, 0.5), at: 0.1), [])
+        XCTAssertEqual(m.touches(two(0.3 + 9 * mm, 0.51), at: 0.2), [.preview(f(0...6, 0...11))])
+        XCTAssertEqual(m.touches(two(0.3 - 16 * mm, 0.5), at: 0.3), [.preview(f(0...3, 0...11))])
+        XCTAssertEqual(m.touches([t(0.1, 0.5, 2)], at: 0.4), []) // lifting one finger first changes nothing
+        XCTAssertEqual(m.touches([], at: 0.45), [])
+        // Sliding again goes on from there.
+        _ = m.touches(two(0.3, 0.5), at: 1)
+        XCTAssertEqual(m.touches(two(0.3 + 8 * mm, 0.5), at: 1.1), [.preview(f(0...4, 0...11))])
+        _ = m.touches([], at: 1.2)
+        XCTAssertEqual(m.keys([]), [.snap(f(0...4, 0...11)), .hide])
+
+        m = armed(); m.current = f(0...5, 0...11) // resizing a place just chosen, not the window as it was
+        _ = m.touches([t(0.9, 0.9)], at: 0); _ = m.touches([], at: 0.1)
+        _ = m.touches(two(0.5, 0.5), at: 1)
+        XCTAssertEqual(m.touches(two(0.5 - 8 * mm, 0.5), at: 1.1), [.preview(f(7...11, 0...3))])
         XCTAssertEqual(m.undo(), [.clearPreview])
+
+        m = armed() // no window
+        _ = m.touches(two(0.3, 0.5), at: 0)
+        XCTAssertEqual(m.touches(two(0.6, 0.5), at: 0.5), [])
+    }
+
+    func testResizingKeepsScreenEdges() {
+        func r(_ c: ClosedRange<Int>, _ by: Int) -> ClosedRange<Int> { Span(cols: c, rows: 0...11, grid: 12).resized(right: by, down: 0).cols }
+        XCTAssertEqual(r(6...11, -2), 4...11); XCTAssertEqual(r(6...11, 2), 8...11)
+        XCTAssertEqual(r(0...11, -3), 0...8); XCTAssertEqual(r(0...11, 3), 3...11)
+        XCTAssertEqual(r(4...7, 2), 4...9)
+        XCTAssertEqual(r(0...5, -20), 0...2); XCTAssertEqual(r(6...11, 20), 9...11); XCTAssertEqual(r(0...5, 20), 0...11)
+        XCTAssertEqual(r(0...1, -3), 0...1) // already small: never grows by shrinking
+        XCTAssertEqual(Span(cols: 1...1, rows: 0...2, grid: 3).resized(right: 0, down: 0), Span(cols: 4...7, rows: 0...11, grid: 12))
+        let s = CGRect(x: 0, y: 38, width: 1710, height: 1074)
+        for span in [Span(cols: 0...6, rows: 0...11, grid: 12), Span(cols: 5...11, rows: 3...8, grid: 12)] {
+            let f = span.frame(in: s, padding: 8)
+            XCTAssertEqual(Span(closestTo: f, in: s, padding: 8), span)
+            XCTAssertEqual(Span.tidy([f, f], in: s, padding: 8, grid: 3), [nil, nil]) // Tidy leaves a resized window alone
+        }
     }
 
     func testTidy() {

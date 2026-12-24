@@ -25,24 +25,38 @@ final class Settings: ObservableObject {
     @Published var grid: Int { didSet { saved.set(grid, forKey: "grid"); changed() } }
     @Published var padding: Int { didSet { saved.set(padding, forKey: "padding"); changed() } }
     @Published var previews: Bool { didSet { saved.set(previews, forKey: "previews"); changed() } }
-    @Published private(set) var hotkeys: [String: Keys] { didSet { saved.set(hotkeys.mapValues(\.rawValue), forKey: "hotkeys"); changed() } }
+    /// The hand on the keys.
+    @Published private(set) var hand: Hand { didSet { saved.set(hand.rawValue, forKey: "hand") } }
+    @Published var hotkeys: [String: Hotkey] { didSet { save(); changed() } }
     @Published private(set) var custom: [Feature] = []
     @Published private(set) var sources: [String: PluginSource] = [:]
     /// While a hotkey is being recorded, hotkeys must not open anything.
     @Published var recording: String? { didSet { Input.shared.setPaused(recording != nil) } }
 
     var features: [Feature] { Feature.builtIn + custom }
-    let isFirstLaunch: Bool
+    var isSetUp: Bool {
+        get { saved.bool(forKey: "isSetUp") }
+        set { saved.set(newValue, forKey: "isSetUp") }
+    }
 
     private init() {
-        let n = saved.integer(forKey: "grid"), keys = saved.dictionary(forKey: "hotkeys") as? [String: Int]
+        let n = saved.integer(forKey: "grid"), keys = saved.dictionary(forKey: "hotkeys")
         grid = (2...4).contains(n) ? n : 3
         padding = saved.object(forKey: "padding") as? Int ?? 8
         previews = saved.object(forKey: "previews") as? Bool ?? true
-        hotkeys = (keys ?? [:]).mapValues(Keys.init(rawValue:))
-        isFirstLaunch = keys == nil
-        saved.set(hotkeys.mapValues(\.rawValue), forKey: "hotkeys")
+        let hand = Hand(rawValue: saved.string(forKey: "hand") ?? "") ?? .left
+        self.hand = hand
+        hotkeys = (keys ?? [:]).compactMapValues { v in
+            let d = v as? [String: Int]
+            let hotkey = Hotkey(Keys(rawValue: v as? Int ?? d?["modifiers"] ?? 0), key: d?["key"])
+            return hotkey.problem(hand) == nil ? hotkey : nil
+        }
+        save()
         reloadPlugins()
+    }
+
+    private func save() {
+        saved.set(hotkeys.mapValues { h -> Any in h.key.map { ["modifiers": h.modifiers.rawValue, "key": $0] } ?? h.modifiers.rawValue }, forKey: "hotkeys")
     }
 
     func reloadPlugins() {
@@ -53,17 +67,9 @@ final class Settings: ObservableObject {
         changed()
     }
 
-    func owner(of keys: Keys) -> Feature? { features.first { hotkeys[$0.id] == keys } }
+    func use(_ hand: Hand, _ hotkeys: [String: Hotkey]) { self.hand = hand; self.hotkeys = hotkeys }
 
-    /// Nil clears the hotkey. A hotkey opens one plugin, so anyone else who had it loses it.
-    func setHotkey(_ keys: Keys?, for id: String) {
-        var all = hotkeys
-        if let keys { all = all.filter { $0.value != keys } }
-        all[id] = keys
-        hotkeys = all
-    }
-
-    var modes: [Keys: Mode] {
+    var modes: [Hotkey: Mode] {
         Dictionary(features.compactMap { f in hotkeys[f.id].map { ($0, f.mode) } }, uniquingKeysWith: { a, _ in a })
     }
 }
