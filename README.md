@@ -4,6 +4,8 @@
 
 A Mac app that places windows, switches apps and opens them from the trackpad. One hand holds a key, the other uses the trackpad.
 
+[Website](https://pa.github.io/twohand/) · [Download for Mac](https://github.com/pa/twohand/releases/latest/download/Twohand.dmg)
+
 ![A finger on the trackpad places a window, switches apps and opens others](Artwork/demo.gif)
 
 ## What it does
@@ -27,7 +29,7 @@ Let go of the keys to confirm. `Z` undoes the last window change and `Esc` cance
 
 ## Install
 
-Twohand needs macOS 14 or later and a trackpad.
+Twohand needs macOS 14 or later and a trackpad. It runs on Apple silicon and Intel Macs.
 
 1. [Download Twohand.dmg](https://github.com/pa/twohand/releases/latest/download/Twohand.dmg) and drag Twohand onto Applications. Open it from there.
 2. macOS stops it the first time, because Twohand is not registered with Apple. Click **Done**.
@@ -37,6 +39,8 @@ Twohand asks for two permissions:
 
 - **System & App Protection Override** (called Accessibility before macOS 27), to move windows and read your hotkeys. In System Settings, click **+**, choose Twohand, then **Override System Protections**. macOS lists everything this could allow; Twohand only moves windows, reads its hotkeys and the trackpad, and opens your apps.
 - **Screen Recording**, only for the window pictures in the switcher. You can leave it off. The pictures never leave your Mac.
+
+Twohand updates itself. You can turn that off or check by hand in Settings > Updates.
 
 ## Build it yourself
 
@@ -58,6 +62,8 @@ macOS ties permissions to the signature. Without a certificate named "Twohand Si
 | `docs` | The website |
 
 Twohand reads the trackpad through MultitouchSupport, a private Apple framework. A macOS update could break it, and the app cannot be in the Mac App Store.
+
+GitHub builds every release from a tag. Put the new number in `VERSION`, push a tag such as `v0.3`, and approve the run.
 
 What comes next is in [ROADMAP.md](ROADMAP.md).
 

@@ -7,10 +7,13 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: macos-latest
+    strategy:
+      matrix:
+        os: [xcode-27, macos-26-intel]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: swift test
       # Signed for this machine only. The checks that move real windows need permissions, so they run on a Mac by hand.
       - run: ./build.sh

@@ -1,14 +1,16 @@
 #!/bin/zsh
 # Builds build/Twohand.app. With FEED_URL and PUBLIC_KEY set, as release.sh does, the app updates itself from that feed.
-# Signing with a stable identity keeps the Accessibility grant across rebuilds.
+# UNIVERSAL=1 also builds for Intel. Signing with a stable identity keeps the Accessibility grant across rebuilds.
 set -euo pipefail
 cd "$(dirname "$0")"
-swift build -c release --product twohand
+build=(swift build -c release --product twohand)
+[[ -z "${UNIVERSAL:-}" ]] || build+=(--arch arm64 --arch x86_64)
+$build; bin=$($build --show-bin-path)
 app=${APP:-build/Twohand.app} version=${VERSION:-$(<VERSION)}
 rm -rf "$app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
 cp Artwork/AppIcon.icns "$app/Contents/Resources/"
-cp -R .build/release/Sparkle.framework "$app/Contents/Frameworks/"
-cp .build/release/twohand "$app/Contents/MacOS/twohand"
+cp -R "$bin/Sparkle.framework" "$app/Contents/Frameworks/"
+cp "$bin/twohand" "$app/Contents/MacOS/twohand"
 cat > "$app/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

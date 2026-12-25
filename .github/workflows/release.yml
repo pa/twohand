@@ -1,0 +1,61 @@
+name: Release
+# Push a tag such as v0.3, with the same number in VERSION, and approve the run. Started by hand, it only tries the build.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    environment: release # holds the keys, and waits for approval
+    permissions:
+      contents: write
+    env:
+      # What installed copies expect. A release signed with anything else would lose everyone's permissions and updates.
+      CERTIFICATE_SHA1: 12c26e90fac0306d5552c6c04fb1533bab68c3b2
+      PUBLIC_KEY: aqzhtINcReXU5QJ5swoIH74HNxmESNboKPZaYi6Y1SM=
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the version
+        if: github.ref_type == 'tag'
+        run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
+      - run: swift test
+      - run: brew install --quiet uv
+      - name: Load the keys
+        env:
+          CERTIFICATE: ${{ secrets.CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.CERTIFICATE_PASSWORD }}
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+        run: |
+          umask 077
+          keychain="$RUNNER_TEMP/release.keychain-db" password=$(openssl rand -hex 24)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          echo "$CERTIFICATE" | base64 -d > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          echo "$UPDATE_KEY" > "$RUNNER_TEMP/update.key"
+      - name: Build
+        run: KEY_FILE="$RUNNER_TEMP/update.key" ./release.sh
+      - name: Check what was built
+        run: |
+          out="build/release/$(cat VERSION)"
+          codesign -d -r- build/Twohand.app 2>&1 | grep -i "certificate leaf = H\"$CERTIFICATE_SHA1\""
+          test "$(lipo -archs build/Twohand.app/Contents/MacOS/twohand | wc -w)" -eq 2
+          grep -q "sparkle:edSignature" "$out/appcast.xml"
+          .build/artifacts/sparkle/Sparkle/bin/sign_update --verify --ed-key-file "$RUNNER_TEMP/update.key" "$out/Twohand.dmg" \
+            "$(sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p' "$out/appcast.xml")"
+      - name: Remove the keys
+        if: always()
+        run: rm -f "$RUNNER_TEMP/update.key" "$RUNNER_TEMP/release.keychain-db"
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "build/release/$(cat VERSION)/Twohand.dmg" "build/release/$(cat VERSION)/appcast.xml" --verify-tag --title "Twohand $(cat VERSION)" --generate-notes
