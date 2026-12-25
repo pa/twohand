@@ -6,7 +6,7 @@ A Mac app that places windows, switches apps and opens them from the trackpad. O
 
 [Website](https://pa.github.io/twohand/) · [Download for Mac](https://github.com/pa/twohand/releases/latest/download/Twohand.dmg)
 
-![A finger on the trackpad places a window, switches apps and opens others](Artwork/demo.gif)
+[![A finger on the trackpad places a window, switches apps and opens others](Artwork/demo.webp)](https://pa.github.io/twohand/)
 
 ## What it does
 
