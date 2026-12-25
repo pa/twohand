@@ -63,7 +63,7 @@ macOS ties permissions to the signature. Without a certificate named "Twohand Si
 
 Twohand reads the trackpad through MultitouchSupport, a private Apple framework. A macOS update could break it, and the app cannot be in the Mac App Store.
 
-GitHub builds every release from a tag. Put the new number in `VERSION`, push a tag such as `v0.3`, and approve the run.
+Changes go through pull requests, and GitHub builds the releases. [CONTRIBUTING.md](CONTRIBUTING.md) has the steps.
 
 What comes next is in [ROADMAP.md](ROADMAP.md).
 
