@@ -1,8 +1,15 @@
+import CoreGraphics
 import ScreenCaptureKit
 
 /// Pictures of windows for the cards. Needs Screen Recording access. Pictures stay in memory and are never saved.
 public enum Previews {
     public static var allowed: Bool { CGPreflightScreenCaptureAccess() }
+
+    /// Whether any app is sharing or recording a screen or window right now. Our own pictures do not count.
+    /// This is a private call. If macOS drops it, the answer is always no.
+    public static var isScreenShared: Bool { watching?() ?? false }
+    private static let watching: (@convention(c) () -> Bool)? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGSIsScreenWatcherPresent")
+        .map { unsafeBitCast($0, to: (@convention(c) () -> Bool).self) }
 
     /// Calls `found` on the main queue as each picture arrives.
     public static func load(_ ids: [CGWindowID], found: @escaping (CGWindowID, CGImage) -> Void) {

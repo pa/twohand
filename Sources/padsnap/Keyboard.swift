@@ -25,7 +25,7 @@ struct Keyboard: View {
                     ForEach(Self.rows[r].indices, id: \.self) { c in key(Self.rows[r][c].code, Self.rows[r][c].width) }
                 }
             }
-            RoundedRectangle(cornerRadius: 8).fill(.quaternary)
+            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.quaternary)
                 .overlay { Image(systemName: "hand.point.up.left.fill").scaleEffect(x: hand == .left ? 1 : -1).foregroundStyle(.secondary) }
                 .frame(width: 150, height: 62).padding(.top, 5)
         }
@@ -34,7 +34,7 @@ struct Keyboard: View {
 
     private func key(_ code: Int, _ width: CGFloat) -> some View {
         let isBase = code == base, inReach = reach.contains(code)
-        return RoundedRectangle(cornerRadius: 4)
+        return RoundedRectangle(cornerRadius: 6, style: .continuous)
             .fill(isBase ? AnyShapeStyle(Color.accentColor) : inReach ? AnyShapeStyle(Color.accentColor.opacity(0.28)) : AnyShapeStyle(.quaternary))
             .overlay { Text(Self.labels[code] ?? Hotkey.name(of: code, typed: Self.typed(code))).font(.system(size: 9)).lineLimit(1).minimumScaleFactor(0.6)
                 .foregroundStyle(isBase ? AnyShapeStyle(.white) : inReach ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary)) }

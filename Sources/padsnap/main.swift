@@ -1,5 +1,6 @@
 import AppKit
 import PadKit
+import Sparkle
 import SwiftUI
 import os
 
@@ -38,7 +39,17 @@ final class App: NSObject, NSApplicationDelegate {
     private let scripts = DispatchQueue(label: "padsnap.plugins", qos: .userInitiated, attributes: .concurrent)
     private var placements = 0 // counts windows placed by hand
     private var wantedPreviews = false
-    private var undo: [(window: AXUIElement, frame: CGRect)] = []
+    private var undo: [(window: AXUIElement, frame: CGRect)] = [] { didSet { settle(undo.map(\.window)) } }
+    /// Windows the user has placed or picked. Their size is the user's choice, so a pick never fills the screen with them.
+    private var settled = Set<CGWindowID>()
+
+    private let sound = DispatchQueue(label: "padsnap.levels", qos: .userInteractive)
+    private var levels: [Control: Double] = [:], muted = false
+    private var before: (levels: [Control: Double], muted: Bool) = ([:], false) // for Esc
+    private var writing = Set<Control>()
+
+    private enum Side { case apps, plugins }
+    private var deckSide = Side.apps, deckPage = 0
 
     func applicationDidFinishLaunching(_ note: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -47,6 +58,9 @@ final class App: NSObject, NSApplicationDelegate {
         toggle = menu.addItem(withTitle: "Enabled", action: #selector(toggleEnabled), keyEquivalent: "")
         toggle.target = self; toggle.state = .on
         menu.addItem(withTitle: "Settings\u{2026}", action: #selector(openSettings), keyEquivalent: ",").target = self
+        if let updater = Updates.controller {
+            menu.addItem(withTitle: "Check for Updates\u{2026}", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)), keyEquivalent: "").target = updater
+        }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Padsnap", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
@@ -131,6 +145,9 @@ final class App: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        // The first look at an app's icon is slow, so do it before the deck opens.
+        let ids = settings.deckApps.ids
+        ax.async { ids.compactMap(InstalledApp.init(id:)).forEach { _ = $0.icon } }
         log.notice("ready, previews \(Previews.allowed, privacy: .public)")
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
             // A live event tap without Accessibility access can block clicks system-wide, so quit at once.
@@ -168,9 +185,17 @@ final class App: NSObject, NSApplicationDelegate {
         case .pick: pick(keyIsDown: true)
         case .mark: mark()
         case .hover(let i): overlay.hover(i); tick()
-        case .launch(let i):
-            let places = launcher()
-            if i == places.count { showMore() } else if let f = places[i] { enter(f) }
+        case .launch(let i, let keysDown): launch(i, keysDown)
+        case .page(let d): turnPage(by: d)
+        case .side(let d): turnSide(d)
+        case .peek(let i): peek(i)
+        case .adjust(let c, let d): adjust(c, d)
+        case .mute:
+            muted.toggle(); tick()
+            overlay.setControl(.volume, levels[.volume], muted: muted)
+            let on = muted
+            sound.async { Levels.isMuted = on }
+        case .revert: revert()
         case .tidy: tidy()
         case .undo:
             tick()
@@ -178,7 +203,6 @@ final class App: NSObject, NSApplicationDelegate {
             let old = undo
             undo = []
             ax.async { old.forEach { Windows.setFrame($0.window, $0.frame) } }
-            measure()
         case .close: close()
         case .hide:
             close()
@@ -192,7 +216,6 @@ final class App: NSObject, NSApplicationDelegate {
         session += 1
         entries = nil; pair = nil; loading = false; pictures = [:]; asked = []
         screen = NSScreen.main ?? NSScreen.screens[0]
-        Input.shared.setCurrent(practicing ? setup?.place : nil)
         aim(at: NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)
     }
 
@@ -201,10 +224,10 @@ final class App: NSObject, NSApplicationDelegate {
         visible = true
         Cursor.hide()
         overlay.begin(on: screen, grid: settings.grid, padding: padding, pad: mode == .windows)
-        remember(mode)
         switch mode {
         case .windows, .switcher: break // the gestures say what to show
-        case .launcher: showLauncher()
+        case .launcher: deckSide = .apps; deckPage = 0; showDeck()
+        case .controls: showControls()
         case .cards: if let f = settings.features.first(where: { $0.mode == mode }) { showPlugin(f) }
         }
     }
@@ -231,23 +254,22 @@ final class App: NSObject, NSApplicationDelegate {
             picking?()
             let w = window ?? Windows.focused(pid: pid)
             let frame = w.flatMap(Windows.frame)
-            let others = picking == nil ? [] : w.map(Windows.others) ?? []
+            let id = w.flatMap(Windows.id)
             DispatchQueue.main.async {
                 // Picking the window you are already in changes nothing.
-                if picking != nil, self.placements == placements, let w, let frame, before.map({ !CFEqual($0, w) }) ?? true, let s = Self.screen(for: frame) {
+                if picking != nil, self.placements == placements, let w, let frame, before.map({ !CFEqual($0, w) }) ?? true, let s = Self.screen(for: frame),
+                   id.map({ self.settled.insert($0).inserted }) ?? true {
                     let area = Self.flip(s.visibleFrame)
-                    let inLayout = Span.isInLayout(frame, others: others, in: area, padding: padding)
-                    if !inLayout {
+                    if !Span.isTile(frame, in: area, padding: padding) {
                         self.ax.async {
                             let filled = Windows.fill(w, area.insetBy(dx: padding, dy: padding))
                             log.notice("picked \(NSStringFromRect(frame), privacy: .public) filled \(filled, privacy: .public)")
                             if filled { DispatchQueue.main.async { self.undo = [(w, frame)] } }
                         }
-                    } else { log.notice("picked \(NSStringFromRect(frame), privacy: .public) in layout") }
+                    } else { log.notice("picked \(NSStringFromRect(frame), privacy: .public) already in place") }
                 }
                 guard self.session == current, self.pid == pid else { return }
                 self.target = w
-                self.measure()
                 if let frame, let s = Self.screen(for: frame), s != self.screen {
                     self.screen = s
                     if self.visible { self.overlay.begin(on: s, grid: self.settings.grid, padding: self.padding, pad: self.mode == .windows) }
@@ -258,56 +280,117 @@ final class App: NSObject, NSApplicationDelegate {
 
     // MARK: Cards
 
-    /// Eight places, then More. A plugin keeps its place, so the finger can learn it.
-    private func launcher() -> [Feature?] {
-        let all = settings.features.filter { $0.mode != .launcher }, byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        var places = (UserDefaults.standard.stringArray(forKey: "places") ?? []).map { byID[$0] == nil ? "" : $0 }
-        places = Array((places + Array(repeating: "", count: 8)).prefix(8))
-        for f in all where !places.contains(f.id) {
-            if let free = places.firstIndex(of: "") { places[free] = f.id }
+    private var deck: Deck { deckSide == .apps ? settings.deckApps : settings.deckPlugins }
+
+    private func showDeck(_ turn: Overlay.Turn = .none) {
+        let open = Set(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.compactMap(\.bundleIdentifier))
+        let squares = (0..<Deck.size).map { i -> Overlay.Square? in
+            guard let id = deck[deckPage * Deck.size + i] else { return nil }
+            if deckSide == .plugins { return settings.features.first { $0.id == id }.map { .init(name: $0.name, icon: $0.icon) } }
+            return InstalledApp(id: id).map { .init(name: $0.name, icon: $0.icon, isOpen: open.contains(id)) }
         }
-        UserDefaults.standard.set(places, forKey: "places")
-        return places.map { byID[$0] }
+        overlay.showDeck(squares, sides: ["Apps", "Plugins"], side: deckSide == .apps ? 0 : 1, page: deckPage, of: deck.pages, turn: turn)
     }
 
-    private func showLauncher() {
-        overlay.showLauncher(launcher().map { $0.map { ($0.name, $0.icon) } } + [("More", Card.symbol("ellipsis"))])
+    private func turnPage(by d: Int) {
+        let new = min(deck.pages - 1, max(0, deckPage + d))
+        guard new != deckPage else { overlay.hover(nil); return }
+        deckPage = new
+        tick()
+        showDeck(d > 0 ? .next : .previous)
     }
 
-    private func showMore() {
-        Input.shared.enter(.cards("more"))
-        show(AllFeatures(all: settings.features.filter { $0.mode != .launcher }))
+    private func turnSide(_ d: Int) {
+        let new: Side = d > 0 ? .plugins : .apps
+        guard new != deckSide else { overlay.hover(nil); return }
+        deckSide = new; deckPage = 0
+        tick()
+        showDeck(d > 0 ? .right : .left)
     }
 
-    /// Opens a plugin from the launcher.
+    /// `keysDown` is false when letting go of the keys chose the square. A plugin needs them, so it only opens with a tap.
+    private func launch(_ i: Int, _ keysDown: Bool) {
+        guard let id = deck[deckPage * Deck.size + i] else { return }
+        if deckSide == .plugins {
+            if keysDown, let f = settings.features.first(where: { $0.id == id }) { enter(f) }
+            return
+        }
+        guard let app = InstalledApp(id: id) else { NSSound.beep(); return }
+        if practicing { setup?.opened = app.name; return }
+        let running = NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == id && $0.activationPolicy == .regular }
+        if let running { aim(at: running.processIdentifier) { Windows.activate(running) } }
+        // Also for an app that is open: it makes a window if there is none, as a click in the Dock does.
+        NSWorkspace.shared.openApplication(at: app.url, configuration: .init()) { _, error in
+            if let error { log.error("open \(id, privacy: .public): \(error.localizedDescription, privacy: .public)"); DispatchQueue.main.async { NSSound.beep() } }
+        }
+    }
+
+    /// Shows the windows of the app in this square.
+    private func peek(_ i: Int) {
+        guard deckSide == .apps, let id = deck[deckPage * Deck.size + i], let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == id }) else { return }
+        mode = .cards("windows")
+        Input.shared.enter(mode)
+        show(WindowsSource(), of: app.processIdentifier)
+    }
+
+    /// Opens a plugin from the deck.
     private func enter(_ f: Feature) {
         mode = f.mode
-        remember(f.mode)
         Input.shared.enter(f.mode)
         request += 1; loading = false; entries = nil
         switch f.mode {
         case .windows: overlay.clearHighlight(); tick()
         case .switcher: show(AppsSource())
+        case .controls: showControls()
         default: showPlugin(f)
         }
+    }
+
+    // MARK: Controls
+
+    private func showControls() {
+        muted = Levels.isMuted
+        levels = [.brightness: Levels.get(.brightness), .volume: Levels.get(.volume)].compactMapValues { $0 }
+        before = (levels, muted)
+        overlay.showControls(brightness: levels[.brightness], volume: levels[.volume], muted: muted)
+    }
+
+    private func adjust(_ c: Control, _ d: Double) {
+        guard let old = levels[c] else { return }
+        let new = min(1, max(0, old + d))
+        guard new != old else { return }
+        if new == 0 || new == 1 { tick() } // the end of the range
+        levels[c] = new
+        if c == .volume && muted { muted = false; sound.async { Levels.isMuted = false } }
+        overlay.setControl(c, new, muted: c == .volume && muted)
+        write(c)
+    }
+
+    /// Setting the volume can take longer than a frame, so only the newest level is written.
+    private func write(_ c: Control) {
+        guard writing.insert(c).inserted else { return }
+        DispatchQueue.main.async {
+            self.writing.remove(c)
+            guard let level = self.levels[c] else { return }
+            self.sound.async { Levels.set(c, level) }
+        }
+    }
+
+    private func revert() {
+        levels = before.levels; muted = before.muted
+        let (old, mute) = before
+        sound.async { old.forEach { Levels.set($0.key, $0.value) }; Levels.isMuted = mute }
     }
 
     private func showPlugin(_ f: Feature) {
         if let p = f.plugin { show(PluginCards(plugin: p)) }
     }
 
-    private func remember(_ mode: Mode) {
-        guard let id = settings.features.first(where: { $0.mode == mode })?.id else { return }
-        var used = UserDefaults.standard.dictionary(forKey: "used") as? [String: Double] ?? [:]
-        used[id] = Date().timeIntervalSince1970
-        UserDefaults.standard.set(used, forKey: "used")
-    }
-
-    private func show(_ wanted: CardSource) {
+    private func show(_ wanted: CardSource, of app: pid_t? = nil) {
         tick()
-        let source = practicing && !(wanted is AllFeatures) ? PracticeCards(id: wanted.id) : wanted
+        let source = practicing ? PracticeCards(id: wanted.id) : wanted
         // From the app cards, the window cards belong to the app in front, even though it is not active yet.
-        let front = entries.flatMap { $0.indices.contains(selected) ? $0[selected].pid : nil } ?? pid
+        let front = app ?? entries.flatMap { $0.indices.contains(selected) ? $0[selected].pid : nil } ?? pid
         request += 1; loading = true; early = 0
         let current = session, request = request
         (source is PluginCards ? scripts : ax).async {
@@ -326,7 +409,7 @@ final class App: NSObject, NSApplicationDelegate {
         selected = new.firstIndex { move == .back ? $0.pid == front : $0.isCurrent } ?? 0
         entries = new.map { e in var e = e; e.card.picture = e.window.flatMap { pictures[$0] }; return e }
         shown = id
-        overlay.showCards(entries!.map(\.card), selected: selected, move: move)
+        overlay.showCards(entries!.map(\.card), selected: selected, move: move, sides: mode == .switcher ? ["Apps", "Windows"] : nil, side: id == "apps" ? 0 : 1)
         showPair()
         loading = false
         if early != 0 { step(early) }
@@ -346,7 +429,7 @@ final class App: NSObject, NSApplicationDelegate {
 
     /// Resting on an app gets its windows' pictures ready, so they are there when its card opens.
     private func loadWindowsAhead() {
-        guard shown == "apps", settings.previews, Previews.allowed, let entries, let app = entries[selected].pid else { return }
+        guard shown == "apps", showsPreviews, Previews.allowed, let entries, let app = entries[selected].pid else { return }
         let current = session
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
             func resting() -> Bool { self.session == current && self.shown == "apps" && self.entries.map { $0.indices.contains(self.selected) && $0[self.selected].pid == app } == true }
@@ -358,13 +441,15 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
 
+    private var showsPreviews: Bool { settings.previews && !(settings.hidesPreviews && Previews.isScreenShared) }
+
     private func loadPictures(_ ids: [CGWindowID]) {
         let ids = ids.filter { !asked.contains($0) }, current = session
-        guard !ids.isEmpty, settings.previews else { return }
+        guard !ids.isEmpty, showsPreviews else { return }
         wantedPreviews = true
         asked.formUnion(ids)
         Previews.load(ids) { id, image in
-            guard self.session == current else { return }
+            guard self.session == current, self.showsPreviews else { return }
             self.pictures[id] = image
             if let i = self.entries?.firstIndex(where: { $0.window == id }) { self.overlay.setPreview(image, at: i) }
         }
@@ -373,11 +458,6 @@ final class App: NSObject, NSApplicationDelegate {
     private func pick(keyIsDown: Bool) {
         guard let entries, entries.indices.contains(selected) else { if keyIsDown { close() }; return }
         let entry = entries[selected]
-        if case .open(let f) = entry.pick {
-            guard keyIsDown else { return } // opening a plugin only makes sense while its cards can stay
-            enter(f)
-            return
-        }
         if keyIsDown { close() }
         if practicing { setup?.opened = entry.card.title; return }
         if let first = pair, entry.pid != nil, !same(first, entry) { pair = nil; sideBySide(first, entry); return }
@@ -393,7 +473,7 @@ final class App: NSObject, NSApplicationDelegate {
                     DispatchQueue.main.async { NSSound.beep() }
                 }
             }
-        case .open, .nothing: break
+        case .nothing: break
         }
     }
 
@@ -441,20 +521,16 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Tells the gestures where the window is now.
-    private func measure() {
-        guard !practicing, let w = target else { return }
-        let area = Self.flip(screen.visibleFrame), padding = padding, current = session
+    private func settle(_ windows: [AXUIElement]) {
         ax.async {
-            let span = Windows.frame(w).map { Span(closestTo: $0, in: area, padding: padding) }
-            DispatchQueue.main.async { if self.session == current { Input.shared.setCurrent(span) } }
+            let ids = windows.compactMap(Windows.id)
+            DispatchQueue.main.async { self.settled.formUnion(ids) }
         }
     }
 
     private func snap(_ span: Span) {
         if practicing {
             setup?.place = span; setup?.placed = true
-            Input.shared.setCurrent(span)
             return
         }
         placements += 1 // a pick still in progress must not fill over this
@@ -468,7 +544,6 @@ final class App: NSObject, NSApplicationDelegate {
             log.notice("placed want \(NSStringFromRect(want), privacy: .public) got \(NSStringFromRect(got), privacy: .public)")
             DispatchQueue.main.async { self.undo = [(w, old)] }
         }
-        measure()
     }
 
     /// Gives every visible window on this screen exact padding, in the place closest to where it is.
@@ -483,7 +558,6 @@ final class App: NSObject, NSApplicationDelegate {
             log.notice("tidied \(old.count, privacy: .public) of \(all.count, privacy: .public) windows")
             if !old.isEmpty { DispatchQueue.main.async { self.undo = old } }
         }
-        measure()
     }
 
     private func tick() { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }

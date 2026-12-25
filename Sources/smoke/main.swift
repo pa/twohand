@@ -34,7 +34,9 @@ if CommandLine.arguments.contains("--overlay") {
     let front = min(2, apps.count - 1)
     Previews.load(apps.compactMap(\.window)) { id, image in pictures[id] = image }
     steps.append(("launcher", {
-        o.showLauncher([("Apps", Card.symbol("square.grid.2x2")), ("Windows", Card.symbol("macwindow.on.rectangle")), ("Agents", Card.symbol("sparkles")), nil, nil, nil, nil, nil, ("More", Card.symbol("ellipsis"))])
+let apps = ["Finder", "Safari", "Mail"].map { Overlay.Square(name: $0, icon: Card.symbol("app"), isOpen: $0 == "Finder") as Overlay.Square? }
+        o.showDeck(apps, sides: ["Apps", "Plugins"], side: 0, page: 0, of: 2)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { o.showDeck([Overlay.Square(name: "Notes", icon: Card.symbol("note"))], sides: ["Apps", "Plugins"], side: 0, page: 1, of: 2, turn: .next) }
         o.hover(2)
     }))
     steps.append(("cards", { o.showCards(cards()) }))
@@ -91,12 +93,16 @@ if let a = list.first(where: { $0.title == "Smoke A" })?.element, let b = list.f
     if let c = list.first(where: { $0.title == "Smoke C" })?.element, let was = Windows.frame(c) {
         check("a window that cannot grow is left alone", !Windows.fill(c, full) && Windows.frame(c) == was, Windows.frame(c) as Any)
     }
+    /// Someone using the Mac meanwhile can bring another app forward.
+    func inFront() -> String {
+        let idle = [CGEventType.leftMouseDown, .keyDown].map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min()!
+        return "\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "nothing") is in front; last click or key \(idle) s ago"
+    }
     let half = { Span(cols: $0...$0, rows: 0...1, grid: 2).frame(in: screen, padding: 8) }
     Windows.setFrame(b, half(1)); Windows.setFrame(a, half(0)); Windows.focus(b, pid: pid); Thread.sleep(forTimeInterval: 0.5); Windows.focus(a, pid: pid); Thread.sleep(forTimeInterval: 0.5)
-    let others = Windows.others(than: a)
     RunLoop.main.run(until: Date() + 0.1)
-    check("picking a window brings its app forward", NSWorkspace.shared.frontmostApplication?.processIdentifier == pid)
-    check("two halves are a layout", Span.isInLayout(half(0), others: others, in: screen, padding: 8), others.prefix(2))
+    check("picking a window brings its app forward", NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, inFront())
+    check("a placed half is in place", Windows.frame(a).map { Span.isTile($0, in: screen, padding: 8) } == true, Windows.frame(a) as Any)
     AXUIElementSetAttributeValue(b, kAXMinimizedAttribute as CFString, kCFBooleanTrue); Thread.sleep(forTimeInterval: 1)
     Windows.focus(b, pid: pid)
     let filled = Windows.fill(b, full); Thread.sleep(forTimeInterval: 1)
@@ -105,12 +111,12 @@ if let a = list.first(where: { $0.title == "Smoke A" })?.element, let b = list.f
     let before = NSWorkspace.shared.frontmostApplication
     if let finder = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.apple.finder" }) {
         Windows.activate(finder); RunLoop.main.run(until: Date() + 0.7)
-        check("switch away", NSWorkspace.shared.frontmostApplication?.processIdentifier == finder.processIdentifier, NSWorkspace.shared.frontmostApplication?.localizedName as Any)
+        check("switch away", NSWorkspace.shared.frontmostApplication?.processIdentifier == finder.processIdentifier, inFront())
     }
     Windows.activate(NSRunningApplication(processIdentifier: pid)!)
     check("new app's window is known at once", Windows.focused(pid: pid).flatMap(Windows.id) != nil)
     RunLoop.main.run(until: Date() + 0.7)
-    check("switch app", NSWorkspace.shared.frontmostApplication?.processIdentifier == pid)
+    check("switch app", NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, inFront())
     Cursor.hide()
     let at = CGEvent(source: nil)!.location
     CGWarpMouseCursorPosition(CGPoint(x: at.x + 60, y: at.y + 60))

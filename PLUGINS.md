@@ -18,7 +18,7 @@ A plugin is a folder with a `plugin.json` and a program in any language. Padsnap
 |---|---|---|
 | `api` | yes | Always `1` for now. |
 | `id` | yes | Lowercase letters, digits and dashes. |
-| `name` | yes | Shown in Settings and the launcher. 40 characters at most. |
+| `name` | yes | Shown in Settings and the Deck. 40 characters at most. |
 | `run` | yes | An executable file in this folder, then any arguments. |
 | `icon` | no | An [SF Symbols](https://developer.apple.com/sf-symbols/) name. |
 | `description`, `version`, `author` | no | Padsnap shows the description before someone adds the plugin. |

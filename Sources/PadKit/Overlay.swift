@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// One card in the switcher.
 public struct Card {
@@ -33,7 +34,7 @@ enum Ring {
 public enum CardMove { case fresh, into, back }
 
 /// Click-through panel with three faces: a small pad that previews where the window will go, a row of cards to flip through,
-/// and the launcher.
+/// and the deck.
 /// Everything moves through Core Animation, so nothing is redrawn while the finger moves.
 public final class Overlay: NSPanel {
     private let root = FlippedView()
@@ -44,8 +45,14 @@ public final class Overlay: NSPanel {
     private lazy var mini = Self.glass(around: miniStage, radius: 24)
     private lazy var flow = Self.glass(around: flowStage, radius: 30)
     private let deckStage = FlippedView()
-    private lazy var deck = Self.glass(around: deckStage, radius: 30)
-    private var squares: [NSView] = []
+    private var deck: NSView { deckStage }
+    private var keys: [(face: CALayer, label: NSTextField?)] = [], deckPage: NSView?, deckDots: [CALayer] = []
+    private let padClip = FlippedView() // keeps the sliding keys inside the card
+    private let fingerDot = CALayer(), sidesLabel = NSTextField(labelWithString: ""), sidesStage = FlippedView()
+    private lazy var sidesBox = Self.glass(around: sidesStage, radius: 16)
+    private let barStage = NSView()
+    private lazy var bars = Self.glass(around: barStage, radius: 34)
+    private var levels: [(bar: CALayer, fill: CALayer, icon: NSImageView)] = [] // brightness, volume
     private let titleLabel = NSTextField(labelWithString: ""), detailLabel = NSTextField(labelWithString: "")
     private var cards: [Card] = [], cardLayers: [CardLayer] = []
     private var grid = 3
@@ -57,7 +64,9 @@ public final class Overlay: NSPanel {
 
     private static let miniSize = CGSize(width: 264, height: 168), miniInset: CGFloat = 12, gap: CGFloat = 2.5
     private static let flowSize = CGSize(width: 980, height: 400), floor: CGFloat = 122 // where the cards stand
-    private static let deckSize = CGSize(width: 520, height: 344)
+    private static let padCardSize = CGSize(width: 600, height: 364), padCardOrigin = CGPoint(x: 40, y: 20) // the shape of the trackpad
+    private static let deckSize = CGSize(width: 680, height: 432)
+    private static let barSize = CGSize(width: 84, height: 200), barInset: CGFloat = 16
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private var stage: CGRect { miniStage.bounds.insetBy(dx: Self.miniInset, dy: Self.miniInset) }
 
@@ -70,12 +79,12 @@ public final class Overlay: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         appearance = NSAppearance(named: .darkAqua)
         contentView = root
-        [root, miniStage, flowStage, deckStage].forEach { $0.wantsLayer = true }
+        [root, miniStage, flowStage, deckStage, barStage].forEach { $0.wantsLayer = true }
 
         let accent = NSColor.controlAccentColor
         outline.borderColor = accent.cgColor; outline.borderWidth = 3; outline.cornerRadius = 14
         outline.backgroundColor = accent.withAlphaComponent(0.1).cgColor
-        shape.backgroundColor = accent.withAlphaComponent(0.9).cgColor; shape.cornerRadius = 7
+        shape.backgroundColor = accent.withAlphaComponent(0.9).cgColor; shape.cornerRadius = 10
         [outline, shape].forEach { $0.cornerCurve = .continuous }
         dot.bounds = CGRect(x: 0, y: 0, width: 12, height: 12); dot.cornerRadius = 6
         dot.backgroundColor = .white
@@ -85,7 +94,7 @@ public final class Overlay: NSPanel {
         row.anchorPoint = CGPoint(x: 0.5, y: 0.58) // the vanishing point: the middle of the front card
         row.actions = ["sublayers": NSNull()] // or removing a card leaves a ghost of the whole row
         flowStage.layer?.addSublayer(row)
-        flowStage.layer?.cornerRadius = 30
+        flowStage.layer?.cornerRadius = 30; flowStage.layer?.cornerCurve = .continuous
         flowStage.layer?.masksToBounds = true
         titleLabel.font = .systemFont(ofSize: 17, weight: .semibold); titleLabel.textColor = .white
         detailLabel.font = .systemFont(ofSize: 13); detailLabel.textColor = NSColor.white.withAlphaComponent(0.75)
@@ -93,7 +102,35 @@ public final class Overlay: NSPanel {
             l.alignment = .center; l.lineBreakMode = .byTruncatingTail
             flowStage.addSubview(l)
         }
-        for v in [mini, flow, deck] { v.alphaValue = 0; root.addSubview(v) }
+        let card = Self.padCard()
+        padClip.frame = card.bounds
+        padClip.wantsLayer = true
+        padClip.layer?.cornerRadius = 40; padClip.layer?.cornerCurve = .continuous; padClip.layer?.masksToBounds = true
+        card.addSubview(padClip)
+        card.layer?.addSublayer(fingerDot)
+        deckStage.addSubview(card)
+        fingerDot.bounds = CGRect(x: 0, y: 0, width: 14, height: 14); fingerDot.cornerRadius = 7
+        fingerDot.backgroundColor = .white; fingerDot.opacity = 0; fingerDot.zPosition = 1
+        fingerDot.shadowColor = .black; fingerDot.shadowOffset = .zero; fingerDot.shadowOpacity = 0.45; fingerDot.shadowRadius = 3
+        sidesBox.frame.size = CGSize(width: 180, height: 32)
+        sidesLabel.frame = CGRect(x: 0, y: 8, width: 180, height: 17)
+        sidesStage.addSubview(sidesLabel)
+        for i in 0..<2 {
+            let bar = CALayer(), fill = CALayer(), size = Self.barSize
+            bar.frame = CGRect(x: Self.barInset + CGFloat(i) * (size.width + Self.barInset), y: Self.barInset, width: size.width, height: size.height)
+            bar.cornerRadius = 22; bar.cornerCurve = .continuous; bar.masksToBounds = true
+            bar.backgroundColor = NSColor.white.withAlphaComponent(0.14).cgColor
+            fill.backgroundColor = NSColor.white.withAlphaComponent(0.92).cgColor
+            fill.anchorPoint = .zero
+            fill.bounds = CGRect(origin: .zero, size: size)
+            bar.addSublayer(fill)
+            barStage.layer?.addSublayer(bar)
+            let icon = NSImageView(frame: CGRect(x: bar.frame.midX - 16, y: bar.frame.minY + 16, width: 32, height: 32))
+            icon.symbolConfiguration = .init(pointSize: 22, weight: .medium)
+            barStage.addSubview(icon)
+            levels.append((bar, fill, icon))
+        }
+        for v in [mini, flow, deck, bars, sidesBox] { v.alphaValue = 0; root.addSubview(v) }
     }
 
     /// The content sits on top of the glass, not inside it, because glass tints whatever it contains.
@@ -115,13 +152,14 @@ public final class Overlay: NSPanel {
         return box
     }
 
-    /// `pad` shows the small pad for placing windows. Without it, show cards or the launcher next.
+    /// `pad` shows the small pad for placing windows. Without it, show cards or the deck next.
     public func begin(on screen: NSScreen, grid: Int, padding: CGFloat, pad: Bool = true) {
         self.grid = grid; self.padding = padding
         previewing = false
         setFrame(screen.visibleFrame, display: true)
         animate(0) { layOut() }
-        flow.alphaValue = 0; deck.alphaValue = 0
+        [flow, deck, bars, sidesBox].forEach { $0.alphaValue = 0 }
+        deckPage?.removeFromSuperview(); deckPage = nil; keys = []
         mini.alphaValue = pad ? 1 : 0
         if !showing { alphaValue = 0 }
         showing = true
@@ -137,6 +175,8 @@ public final class Overlay: NSPanel {
         row.bounds = CGRect(origin: .zero, size: flow.frame.size)
         row.position = CGPoint(x: w / 2, y: Self.flowSize.height * row.anchorPoint.y)
         deck.frame = CGRect(x: (b.width - Self.deckSize.width) / 2, y: (b.height - Self.deckSize.height) / 2, width: Self.deckSize.width, height: Self.deckSize.height)
+        let barsSize = CGSize(width: Self.barSize.width * 2 + Self.barInset * 3, height: Self.barSize.height + Self.barInset * 2)
+        bars.frame = CGRect(x: (b.width - barsSize.width) / 2, y: b.height - barsSize.height - 48, width: barsSize.width, height: barsSize.height)
         titleLabel.frame = CGRect(x: 60, y: 48, width: w - 120, height: 22)
         detailLabel.frame = CGRect(x: 60, y: 26, width: w - 120, height: 18)
 
@@ -145,7 +185,7 @@ public final class Overlay: NSPanel {
         tiles = (0..<grid * grid).map { i in
             let t = CALayer(), c = i % grid, r = i / grid
             t.backgroundColor = NSColor.white.withAlphaComponent(0.12).cgColor
-            t.cornerRadius = 7; t.cornerCurve = .continuous
+            t.cornerRadius = 10; t.cornerCurve = .continuous
             place(t, Span(cols: c...c, rows: r...r, grid: grid).frame(in: stage).insetBy(dx: Self.gap, dy: Self.gap))
             host.addSublayer(t)
             return t
@@ -177,9 +217,16 @@ public final class Overlay: NSPanel {
     }
 
     public func moveDot(to p: CGPoint) {
+        if deckPage != nil, !keys.isEmpty {
+            // Appear under the finger, then follow it.
+            if fingerDot.opacity == 0 { animate(0) { placeFinger(p) }; CATransaction.flush() }
+            animate(0.08) { placeFinger(p); fingerDot.opacity = 0.95 }
+        }
         guard previewing else { return }
         animate(0.08) { setDot(p) } // a short glide hides the pad's sampling steps
     }
+
+    private func placeFinger(_ p: CGPoint) { fingerDot.position = CGPoint(x: p.x * Self.padCardSize.width, y: p.y * Self.padCardSize.height) }
 
     private func setDot(_ p: CGPoint) {
         dot.position = CGPoint(x: stage.minX + p.x * stage.width, y: stage.minY + p.y * stage.height)
@@ -190,15 +237,31 @@ public final class Overlay: NSPanel {
         previewing = false
         animate(0.2) { [shape, outline, dot].forEach { $0.opacity = 0 } }
         dropCards()
+        showSides(nil)
         fade(flow, to: 0, 0.12); fade(deck, to: 0, 0.12)
         fade(mini, to: 1, 0.12)
+    }
+
+    /// Two names under a panel, with the one in use lit. Nil hides them.
+    private func showSides(_ names: [String]?, _ on: Int = 0, below y: CGFloat = 0) {
+        guard let names else { fade(sidesBox, to: 0, 0.12); return }
+        let centered = NSMutableParagraphStyle()
+        centered.alignment = .center
+        sidesLabel.attributedStringValue = names.enumerated().reduce(into: NSMutableAttributedString()) { s, e in
+            s.append(NSAttributedString(string: (e.offset > 0 ? "     " : "") + e.element, attributes: [
+                .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .paragraphStyle: centered,
+                .foregroundColor: NSColor.white.withAlphaComponent(e.offset == on ? 1 : 0.4)]))
+        }
+        sidesBox.setFrameOrigin(CGPoint(x: (root.bounds.width - sidesBox.frame.width) / 2, y: y + 12))
+        fade(sidesBox, to: 1, 0.14)
     }
 
     // MARK: Cards
 
     /// `into` opens the front card: it stays where it is and becomes the new front card, while the new row fans out from behind it.
-    /// `back` is the reverse.
-    public func showCards(_ new: [Card], selected at: Int = 0, move: CardMove = .fresh) {
+    /// `back` is the reverse. `sides` names the lists on the left and right half of the pad.
+    public func showCards(_ new: [Card], selected at: Int = 0, move: CardMove = .fresh, sides: [String]? = nil, side: Int = 0) {
+        showSides(sides, side, below: flow.frame.maxY)
         let old = cardLayers, oldFront = selected, seamless = move != .fresh && !old.isEmpty && !new.isEmpty
         cards = new; selected = at; note = nil
         cardLayers = new.map { CardLayer($0, scale: backingScaleFactor) }
@@ -252,28 +315,92 @@ public final class Overlay: NSPanel {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { old.forEach { $0.slot.removeFromSuperlayer() } }
     }
 
-    // MARK: Launcher
+    // MARK: Controls
 
-    /// Up to nine squares, from the top left. Nil leaves a square empty.
-    public func showLauncher(_ items: [(name: String, icon: NSImage?)?]) {
-        squares.forEach { $0.removeFromSuperview() }
-        let inset: CGFloat = 16, w = (Self.deckSize.width - inset * 2) / 3, h = (Self.deckSize.height - inset * 2) / 3
-        squares = (0..<9).map { i in
-            let v = FlippedView(frame: CGRect(x: inset + CGFloat(i % 3) * w, y: inset + CGFloat(i / 3) * h, width: w, height: h).insetBy(dx: 4, dy: 4))
-            v.wantsLayer = true
-            v.layer?.cornerRadius = 16; v.layer?.cornerCurve = .continuous
-            v.layer?.backgroundColor = Self.squareColor(false, empty: !items.indices.contains(i) || items[i] == nil)
-            if items.indices.contains(i), let item = items[i] {
-                let icon = NSImageView(frame: CGRect(x: v.bounds.midX - 20, y: 14, width: 40, height: 40))
-                icon.image = item.icon; icon.imageScaling = .scaleProportionallyUpOrDown
-                let label = NSTextField(labelWithString: item.name)
-                label.frame = CGRect(x: 6, y: v.bounds.height - 28, width: v.bounds.width - 12, height: 18)
-                label.font = .systemFont(ofSize: 13, weight: .medium); label.textColor = .white
-                label.alignment = .center; label.lineBreakMode = .byTruncatingTail
-                v.addSubview(icon); v.addSubview(label)
+    /// Nil draws a control that cannot be changed.
+    public func showControls(brightness: Double?, volume: Double?, muted: Bool) {
+        animate(0) { setControl(.brightness, brightness, muted: false); setControl(.volume, volume, muted: muted) }
+        showSides(nil)
+        fade(mini, to: 0, 0.12); fade(flow, to: 0, 0.12); fade(deck, to: 0, 0.12)
+        fade(bars, to: 1, 0.14)
+    }
+
+    public func setControl(_ c: Control, _ level: Double?, muted: Bool) {
+        let (bar, fill, icon) = levels[c == .brightness ? 0 : 1], shown = muted ? 0 : level ?? 0
+        animate(0.08) {
+            fill.position = CGPoint(x: 0, y: CGFloat(shown - 1) * Self.barSize.height)
+            bar.opacity = level == nil ? 0.35 : 1
+        }
+        let name = c == .brightness ? "sun.max.fill" : level == nil || muted || shown == 0 ? "speaker.slash.fill" : shown < 0.34 ? "speaker.wave.1.fill" : shown < 0.67 ? "speaker.wave.2.fill" : "speaker.wave.3.fill"
+        icon.image = NSImage(systemSymbolName: name, accessibilityDescription: c == .brightness ? "Brightness" : "Volume")
+        icon.contentTintColor = shown > 0.16 ? NSColor(white: 0.3, alpha: 1) : .white // the fill runs behind the icon
+        icon.alphaValue = level == nil ? 0.35 : 1
+    }
+
+    // MARK: Deck
+
+    public struct Square {
+        let name: String, icon: NSImage?, isOpen: Bool
+        public init(name: String, icon: NSImage?, isOpen: Bool = false) { self.name = name; self.icon = icon; self.isOpen = isOpen }
+    }
+    public enum Turn { case none, next, previous, right, left }
+
+    /// One card in the shape of the trackpad, with nine keys from the top left. Each key is where the finger has to go.
+    /// Nil leaves a key empty. The card stays still: a new page slides in inside it, the way `turn` says.
+    public func showDeck(_ items: [Square?], sides: [String], side: Int, page: Int, of pages: Int, turn: Turn = .none) {
+        let old = deckPage, new = FlippedView(frame: padClip.bounds)
+        new.wantsLayer = true
+        // The same gap between all keys. The corners follow the card's.
+        let edge: CGFloat = 14, gap: CGFloat = 10
+        let size = CGSize(width: (Self.padCardSize.width - edge * 2 - gap * 2) / 3, height: (Self.padCardSize.height - edge * 2 - gap * 2) / 3)
+        keys = (0..<9).map { i in
+            let item = items.indices.contains(i) ? items[i] : nil
+            let origin = CGPoint(x: edge + CGFloat(i % 3) * (size.width + gap), y: edge + CGFloat(i / 3) * (size.height + gap))
+            let key = FlippedView(frame: CGRect(origin: origin, size: size)), face = CALayer()
+            key.wantsLayer = true
+            face.frame = key.bounds
+            face.cornerRadius = 40 - edge; face.cornerCurve = .continuous
+            face.borderWidth = 0.5; face.borderColor = NSColor.white.withAlphaComponent(item == nil ? 0.05 : 0.14).cgColor
+            face.backgroundColor = Self.keyColor(false, empty: item == nil)
+            key.layer?.addSublayer(face)
+            new.addSubview(key)
+            guard let item else { return (face, nil) }
+            let icon = NSImageView(frame: CGRect(x: size.width / 2 - 24, y: (size.height - 74) / 2, width: 48, height: 48))
+            icon.image = item.icon; icon.imageScaling = .scaleProportionallyUpOrDown; icon.contentTintColor = .white
+            key.addSubview(icon)
+            let label = NSTextField(labelWithString: item.name)
+            label.frame = CGRect(x: 12, y: icon.frame.maxY + 8, width: size.width - 24, height: 18)
+            label.font = .systemFont(ofSize: 12.5, weight: .medium); label.textColor = Self.labelColor(false)
+            label.alignment = .center; label.lineBreakMode = .byTruncatingTail
+            key.addSubview(label)
+            if item.isOpen {
+                let dot = CALayer()
+                dot.frame = CGRect(x: size.width / 2 - 2, y: size.height - 10, width: 4, height: 4)
+                dot.cornerRadius = 2; dot.backgroundColor = NSColor.white.withAlphaComponent(0.8).cgColor
+                key.layer?.addSublayer(dot)
             }
-            deckStage.addSubview(v)
-            return v
+            return (face, label)
+        }
+        deckPage = new
+        padClip.addSubview(new)
+        animate(0.12) { fingerDot.opacity = 0 }
+        showSides(sides, side, below: deck.frame.minY + Self.padCardOrigin.y + Self.padCardSize.height)
+        deckDots.forEach { $0.removeFromSuperlayer() }
+        deckDots = pages < 2 ? [] : (0..<pages).map { i in
+            let dot = CALayer(), middle = Self.padCardOrigin.y + Self.padCardSize.height / 2
+            dot.frame = CGRect(x: Self.padCardOrigin.x + Self.padCardSize.width + 14, y: middle + (CGFloat(i) - CGFloat(pages - 1) / 2) * 13 - 3.5, width: 7, height: 7)
+            dot.cornerRadius = 3.5
+            dot.backgroundColor = NSColor.white.withAlphaComponent(i == page ? 1 : 0.4).cgColor
+            dot.shadowColor = .black; dot.shadowOpacity = 0.4; dot.shadowRadius = 2; dot.shadowOffset = .zero
+            deckStage.layer?.addSublayer(dot)
+            return dot
+        }
+        if let old {
+            let sideways = turn == .right || turn == .left, sign: CGFloat = turn == .next || turn == .right ? 1 : -1
+            let distance = turn == .none || reduceMotion ? 0 : (sideways ? Self.padCardSize.width : Self.padCardSize.height) * sign
+            Self.turn(new, from: distance, to: 0, fade: (reduceMotion ? 0 : 1, 1), sideways)
+            Self.turn(old, from: 0, to: -distance, fade: (1, reduceMotion ? 0 : 1), sideways) { old.removeFromSuperview() }
+            return
         }
         previewing = false
         dropCards()
@@ -282,15 +409,49 @@ public final class Overlay: NSPanel {
         fade(deck, to: 1, 0.14)
     }
 
-    public func hover(_ index: Int) {
-        animate(0.12) {
-            for (i, v) in squares.enumerated() { v.layer?.backgroundColor = Self.squareColor(i == index, empty: v.subviews.isEmpty) }
+    private static func padCard() -> NSView {
+        let v = FlippedView(frame: CGRect(origin: padCardOrigin, size: padCardSize)), back = CAGradientLayer()
+        v.wantsLayer = true
+        back.frame = v.bounds
+        back.colors = [NSColor(white: 0.23, alpha: 1).cgColor, NSColor(white: 0.16, alpha: 1).cgColor]
+        back.cornerRadius = 40; back.cornerCurve = .continuous
+        back.borderWidth = 1; back.borderColor = NSColor.white.withAlphaComponent(0.13).cgColor
+        v.layer?.addSublayer(back)
+        v.layer?.masksToBounds = false
+        v.layer?.shadowColor = .black; v.layer?.shadowOpacity = 0.35; v.layer?.shadowRadius = 22; v.layer?.shadowOffset = CGSize(width: 0, height: 10)
+        v.layer?.shadowPath = Path(roundedRect: v.bounds, cornerRadius: 40, style: .continuous).cgPath
+        return v
+    }
+
+    private static func turn(_ v: NSView, from: CGFloat, to: CGFloat, fade: (Float, Float), _ sideways: Bool, then: (() -> Void)? = nil) {
+        CATransaction.begin()
+        CATransaction.setCompletionBlock(then)
+        let move = CASpringAnimation(perceptualDuration: 0.32, bounce: 0), alpha = CABasicAnimation(keyPath: "opacity")
+        move.keyPath = sideways ? "transform.translation.x" : "transform.translation.y"
+        move.fromValue = from; move.toValue = to; move.duration = move.settlingDuration
+        alpha.fromValue = fade.0; alpha.toValue = fade.1; alpha.duration = 0.2
+        for a in [move, alpha] { a.fillMode = .both; a.isRemovedOnCompletion = false }
+        v.layer?.add(move, forKey: "turn"); v.layer?.add(alpha, forKey: "fade")
+        CATransaction.commit()
+    }
+
+    public func hover(_ index: Int?) {
+        animate(0.14) {
+            for (i, key) in keys.enumerated() {
+                let on = i == index
+                key.face.backgroundColor = Self.keyColor(on, empty: key.label == nil)
+                key.face.transform = on && key.label != nil ? CATransform3DMakeScale(1.02, 1.02, 1) : CATransform3DIdentity
+                key.label?.textColor = Self.labelColor(on)
+            }
+            if index == nil { fingerDot.opacity = 0 }
         }
     }
 
-    private static func squareColor(_ on: Bool, empty: Bool) -> CGColor {
-        empty ? NSColor.white.withAlphaComponent(0.04).cgColor : on ? NSColor.controlAccentColor.withAlphaComponent(0.9).cgColor : NSColor.white.withAlphaComponent(0.12).cgColor
+    private static func keyColor(_ on: Bool, empty: Bool) -> CGColor {
+        empty ? NSColor.white.withAlphaComponent(on ? 0.1 : 0.035).cgColor : on ? NSColor.controlAccentColor.cgColor : NSColor.white.withAlphaComponent(0.11).cgColor
     }
+
+    private static func labelColor(_ on: Bool) -> NSColor { NSColor.white.withAlphaComponent(on ? 1 : 0.8) }
 
     public func setPreview(_ image: CGImage, at index: Int) {
         guard cardLayers.indices.contains(index) else { return }
@@ -483,7 +644,7 @@ private final class CardLayer: SpringLayer {
         let t = CALayer(), text = CATextLayer()
         text.string = label; text.font = NSFont.systemFont(ofSize: 13, weight: .semibold); text.fontSize = 13
         text.foregroundColor = .white; text.alignmentMode = .center; text.contentsScale = 2
-        t.backgroundColor = NSColor.controlAccentColor.cgColor; t.cornerRadius = 12
+        t.backgroundColor = NSColor.controlAccentColor.cgColor; t.cornerRadius = 12; t.cornerCurve = .continuous
         t.frame = CGRect(x: 10, y: bounds.height - 34, width: 58, height: 24)
         text.frame = CGRect(x: 0, y: 3, width: 58, height: 18)
         t.addSublayer(text); addSublayer(t); tag = t

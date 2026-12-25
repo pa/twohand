@@ -9,7 +9,7 @@ public struct PluginSource: Codable, Equatable {
 /// Installed plugins: one folder each. A plugin added from the Mac is a link, so edits show at once.
 public final class PluginStore {
     public let root: URL
-    static let reserved: Set = ["windows", "switcher", "launcher"] // the built-in plugins
+    static let reserved: Set = ["windows", "switcher", "launcher", "controls"] // the built-in plugins
     private let fm = FileManager.default
     private var sourcesFile: URL { root.appendingPathComponent("sources.json") }
     /// Tests clone from a folder; the app allows only encrypted transports.

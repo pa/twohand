@@ -13,7 +13,6 @@ struct Entry {
         case window(pid_t, AXUIElement)
         case app(NSRunningApplication)
         case item(Plugin, String)
-        case open(Feature)
         case nothing
     }
     var card: Card
@@ -70,16 +69,5 @@ struct PluginCards: CardSource {
         } catch {
             return [Entry(Card(title: "\(name) did not work", detail: error.localizedDescription, icon: Card.symbol("exclamationmark.triangle")), .nothing)]
         }
-    }
-}
-
-/// Every plugin, most recently used first.
-struct AllFeatures: CardSource {
-    let id = "more"
-    let all: [Feature]
-    func entries(for pid: pid_t) -> [Entry] {
-        let used = UserDefaults.standard.dictionary(forKey: "used") as? [String: Double] ?? [:]
-        return all.enumerated().sorted { (used[$0.element.id] ?? 0, -$0.offset) > (used[$1.element.id] ?? 0, -$1.offset) }
-            .map { Entry(Card(title: $0.element.name, detail: "Tap to open", icon: $0.element.icon), .open($0.element)) }
     }
 }

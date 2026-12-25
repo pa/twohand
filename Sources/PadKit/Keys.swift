@@ -25,10 +25,8 @@ public struct Keys: OptionSet, Hashable, Sendable {
         if f & 0x100000 != 0 { insert(.command) }
     }
 
-    /// The key codes of each modifier.
-    public static func codes(for hand: Hand) -> [(key: Keys, codes: [Int])] {
-        [(.fn, hand == .left ? [63] : [61]), (.option, hand == .left ? [58, 61] : [58]), (.control, [59, 62]), (.shift, [56, 60]), (.command, [55, 54])]
-    }
+    /// The key codes of Fn, or of what stands in for it.
+    public static func baseCodes(for hand: Hand) -> [Int] { hand == .left ? [63] : [61] }
 
     public func text(_ hand: Hand) -> String {
         [(Keys.fn, hand == .left ? "fn" : "right \u{2325}"), (.control, "\u{2303}"), (.option, "\u{2325}"), (.shift, "\u{21E7}"), (.command, "\u{2318}")]
@@ -91,6 +89,6 @@ public struct Hotkey: Hashable, Sendable {
 
 /// What a hotkey opens.
 public enum Mode: Hashable, Sendable {
-    case windows, switcher, launcher
+    case windows, switcher, launcher, controls
     case cards(String) // a plugin, by id
 }

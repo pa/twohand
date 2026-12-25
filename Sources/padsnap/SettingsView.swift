@@ -17,17 +17,16 @@ struct SettingsView: View {
             Section {
                 ForEach(Feature.builtIn) { f in
                     PluginRow(feature: f, detail: Self.help[f.id] ?? "")
-                    if f.id == "windows" {
-                        Picker("Grid", selection: $settings.grid) { ForEach(2...4, id: \.self) { Text("\($0) x \($0)") } }
-                        Picker("Padding", selection: $settings.padding) { ForEach([0, 4, 8, 12, 16, 24], id: \.self) { Text($0 == 0 ? "None" : "\($0) px") } }
-                    }
-                    if f.id == "switcher" {
-                        Toggle("Show window previews", isOn: $settings.previews)
-                    }
+                    Group { options(f.id) }
+                        .padding(.leading, PluginRow.indent) // under the plugin's name
+                        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + PluginRow.indent }
                 }
             } header: { Text("Built-in") } footer: {
-                Text("Hold a plugin's hotkey and touch the trackpad to use it. Let go of the keys to confirm, or press Esc to cancel. \(Hotkey.name(of: Hotkey.undoKey(settings.hand), typed: Keyboard.typed(Hotkey.undoKey(settings.hand)))) undoes the last window change.")
+                Text("Press a plugin's hotkey and touch the trackpad to use it. Only \(Keys.fn.text(settings.hand)) has to stay down. Let go to confirm, or press Esc to cancel. \(Hotkey.name(of: Hotkey.undoKey(settings.hand), typed: Keyboard.typed(Hotkey.undoKey(settings.hand)))) undoes the last window change.")
                     .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
+            }
+            if Updates.controller != nil {
+                Section("Updates") { Toggle("Install updates automatically", isOn: Binding(get: { Updates.automatic }, set: { Updates.automatic = $0 })) }
             }
             Section("Custom") {
                 if settings.custom.isEmpty { Text("Plugins you add appear here.").foregroundStyle(.secondary) }
@@ -45,24 +44,46 @@ struct SettingsView: View {
         .frame(width: 580, height: 720)
     }
 
+    @ViewBuilder private func options(_ id: String) -> some View {
+        switch id {
+        case "windows":
+            Picker("Grid", selection: $settings.grid) { ForEach(2...4, id: \.self) { Text("\($0) x \($0)") } }
+            Picker("Padding", selection: $settings.padding) { ForEach([0, 4, 8, 12, 16, 24], id: \.self) { Text($0 == 0 ? "None" : "\($0) px") } }
+        case "switcher":
+            Toggle("Show window previews", isOn: $settings.previews)
+            Toggle(isOn: $settings.hidesPreviews) {
+                Text("Hide previews while sharing the screen")
+                Text("Cards show app icons instead while an app shares or records your screen.")
+            }.disabled(!settings.previews)
+        case "launcher":
+            VStack(spacing: 10) {
+                DeckEditor()
+                Text("Click a square to choose an app. Drag a square to move it.").font(.callout).foregroundStyle(.secondary)
+            }
+        default: EmptyView()
+        }
+    }
+
     private static let help = [
-        "windows": "Touch a spot to place the window. Slide two fingers to resize it, or tap with two to tidy.",
-        "switcher": "Slide on the left half for apps, on the right half for windows.",
-        "launcher": "Reach every plugin with one hotkey.",
+        "windows": "Touch a spot to place the window. Swipe two fingers for halves, corners or the whole screen. Tap with two to tidy.",
+        "switcher": "Slide on the left half for apps, on the right half for windows. The middle does nothing.",
+        "controls": "Slide on the left half for brightness, on the right half for volume. Tap with two fingers to mute.",
+        "launcher": "Your apps and plugins, always in the same place. Touch one and let go of the keys, or tap several in a row. Swipe two fingers up or down for more pages, sideways for plugins.",
     ]
 }
 
 private struct PluginRow: View {
+    static let icon: CGFloat = 30, spacing: CGFloat = 10, indent = icon + spacing
     let feature: Feature, detail: String
     @ObservedObject private var settings = Settings.shared
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Self.spacing) {
             Image(systemName: NSImage(systemSymbolName: feature.symbol, accessibilityDescription: nil) == nil ? "puzzlepiece.extension" : feature.symbol)
-                .font(.title2).frame(width: 30).accessibilityHidden(true)
+                .font(.title2).frame(width: Self.icon).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(feature.name)
-                Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
+                Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(feature.plugin == nil ? nil : 2).truncationMode(.middle).fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
             if feature.plugin != nil {
@@ -72,7 +93,7 @@ private struct PluginRow: View {
                 } label: { Image(systemName: "ellipsis.circle") }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("More for \(feature.name)")
             }
-            HotkeyField(feature: feature, hand: settings.hand, hotkeys: $settings.hotkeys)
+            HotkeyField(feature: feature, hand: settings.hand, hotkeys: $settings.hotkeys, suggestion: Settings.suggestion(feature.id, settings.hand))
         }
     }
 }

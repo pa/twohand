@@ -10,6 +10,8 @@ public struct Touch: Equatable, Sendable {
 /// What the cards show.
 public enum List: Equatable, Sendable { case apps, windows, items }
 
+public enum Control: Equatable, Sendable { case brightness, volume }
+
 public enum Effect: Equatable, Sendable {
     case ready(continuing: Bool) // a hotkey went down; nothing shows yet. Continuing means another plugin just handed over.
     case begin(Mode) // the first touch: show the plugin
@@ -21,8 +23,14 @@ public enum Effect: Equatable, Sendable {
     case choose // the keys were released on a card
     case pick // a card was tapped and the keys are still down
     case mark // two-finger tap: keep this card for a side by side pair
-    case hover(Int) // launcher square, 0...8 from the top left
-    case launch(Int)
+    case hover(Int?) // deck square, 0...8 from the top left
+    case launch(Int, keysDown: Bool) // plugins need the keys, so they only open while those are down
+    case page(Int) // deck: +1 is the next page
+    case side(Int) // deck: -1 is apps, +1 is plugins
+    case peek(Int) // two-finger tap on the deck: this app's windows
+    case adjust(Control, by: Double) // 1 is the whole range
+    case mute
+    case revert // cancelled: put the controls back
     case tidy
     case undo
     case close // hide, but the keys go on to another plugin
@@ -35,7 +43,9 @@ public struct GestureMachine {
     static let padWidth = 122.0, padHeight = 74.0 // mm
     static let growDistance = 12.0, growSlack = 2.0 // a short slide adds one cell; the slack stops flicker
     static let openDistance = 6.0, stepDistance = 7.0, stepSlack = 1.0
-    static let resizeDistance = 8.0 // per twelfth of the screen
+    static let swipeDistance = 10.0, fullSlide = 60.0, nudge = 2.0
+    static let pageDistance = 14.0
+    static let middle = 0.06 // the strip each side of the centre that belongs to neither half: 15 mm in all
     static let tapTime = 0.35, tapDistance = 5.0
 
     private enum State: Equatable {
@@ -46,15 +56,13 @@ public struct GestureMachine {
         case waiting(Span) // chosen, finger lifted: placed when the keys are released
         case list(List, anchor: Double?) // no anchor while no finger is down: the cards wait
         case multi
-        case resize(from: Span) // two fingers, not moved far enough yet
-        case resizing(from: Span, Span)
-        case launcher(cell: Int?, opening: Bool)
+        case swipe(Span?) // two fingers; nil until they move far enough
+        case controls(last: Double?) // the finger's height in mm, nil while no finger is down
+        case deck(Int?, touch: DeckTouch?) // the chosen square; no touch while no finger is down
     }
 
     public var grid = 3
     public var hand = Hand.left
-    /// Where the window is now, for resizing. Nil if there is no window.
-    public var current: Span?
     public var hotkeys: [Hotkey: Mode] = [:]
     /// The modifiers that are down now. Key events cannot tell: macOS marks arrows and function keys as if Fn were down.
     public var modifiers: Keys = []
@@ -65,6 +73,11 @@ public struct GestureMachine {
     public private(set) var held = Hotkey([])
     private var mode = Mode.windows
     private var shown = false
+    private var slid = false // and moved
+    private var used = false // a finger touched the pad since the keys chose this plugin
+    private var revealed: List? // the cards that opened before any touch
+    /// Counts sessions, so a late `reveal` can tell that its own is over.
+    public private(set) var starts = 0
     private var blocked = false // cancelled: nothing opens until every key is up
     private var state = State.idle
     private var fingersDown = false
@@ -74,8 +87,17 @@ public struct GestureMachine {
     private var maxFingers = 0
     private var moved = 0.0
     private var right = 0, down = 0
-    private var pending: Span? // chosen before this touch
-    private var two: [Touch] = [] // where the resizing fingers started
+    private var two: [Touch] = [] // where the swiping fingers started
+
+    private struct DeckTouch: Equatable {
+        var before: Int? // chosen when the fingers landed
+        var first = false // the touch that opened the deck
+        var axis: Axis?
+        var steps = 0
+    }
+    private enum Axis { case pages, sides }
+    /// Whether the content follows the fingers, as set in System Settings.
+    public var naturalScrolling = true
 
     public init() {}
     public var isActive: Bool { state != .idle }
@@ -83,79 +105,97 @@ public struct GestureMachine {
     // MARK: Keys
 
     /// Call with every modifier that is down, each time one changes.
+    /// Only Fn has to stay down. The other keys choose the plugin and can be let go.
     public mutating func keys(_ now: Keys) -> [Effect] {
+        let added = !now.isSubset(of: modifiers)
         modifiers = now
         if now.isEmpty { blocked = false }
         guard isActive else {
             guard !blocked, let next = hotkeys[Hotkey(now)] else { return [] }
             return start(next, Hotkey(now), continuing: false)
         }
-        if now == held.modifiers { return [] }
-        if now.isSuperset(of: held.modifiers) {
-            let longer = Hotkey(now, key: held.key)
-            guard let next = hotkeys[longer] else {
-                // On the way to a longer hotkey, or typing a shortcut.
-                if shown { return cancel() }
-                state = .idle
-                return [.hide]
-            }
-            if shown && fingersDown { return [] } // the plugin cannot change under a finger
-            return handOver(to: next, longer)
+        if !now.contains(.fn) {
+            defer { state = .idle }
+            return commit() + [.hide]
         }
-        return release()
+        if !added || now == held.modifiers { return [] }
+        guard let next = hotkeys[Hotkey(now)] else {
+            // On the way to a longer hotkey, or typing a shortcut.
+            if used { return cancel() }
+            state = .idle
+            return [.hide]
+        }
+        if shown && fingersDown { return takeOver(next, Hotkey(now)) }
+        return handOver(to: next, Hotkey(now))
     }
 
     /// A key that is not a modifier. Nil means it is not part of a hotkey.
     public mutating func keyDown(_ key: Int) -> [Effect]? {
-        if isActive && held.key == key { return [] }
         let hotkey = Hotkey(modifiers, key: key)
+        if isActive && held == hotkey { return [] }
         guard !blocked, let next = hotkeys[hotkey] else { return nil }
         guard isActive else { return start(next, hotkey, continuing: false) }
-        return shown && fingersDown ? [] : handOver(to: next, hotkey)
-    }
-
-    public mutating func keyUp(_ key: Int) -> [Effect] {
-        if modifiers.isEmpty { blocked = false }
-        return isActive && held.key == key ? release() : []
+        return shown && fingersDown ? takeOver(next, hotkey) : handOver(to: next, hotkey)
     }
 
     private mutating func handOver(to next: Mode, _ hotkey: Hotkey) -> [Effect] {
         commit() + (shown ? [.close] : []) + start(next, hotkey, continuing: true)
     }
 
-    /// Part of the hotkey was let go. The modifiers still down may be a hotkey too.
-    private mutating func release() -> [Effect] {
-        if let next = hotkeys[Hotkey(modifiers)] { return handOver(to: next, Hotkey(modifiers)) }
-        defer { state = .idle }
-        return commit() + [.hide]
-    }
-
     private mutating func start(_ next: Mode, _ hotkey: Hotkey, continuing: Bool) -> [Effect] {
-        mode = next; held = hotkey; shown = false
+        mode = next; held = hotkey; shown = false; used = false; slid = false; revealed = nil; starts += 1
         state = fingersDown ? .waitForLift : .armed
         return [.ready(continuing: continuing)]
     }
 
-    /// Letting go confirms whatever is showing.
+    /// How long to wait before `reveal`. Modifiers may be the start of a shortcut such as Fn+arrow, so those wait a little.
+    /// Nil when these keys also begin another hotkey: only a touch tells which one is meant.
+    public var revealDelay: Double? {
+        if held.key != nil { return 0 }
+        return hotkeys.keys.contains { $0 != held && held.modifiers.isSubset(of: $0.modifiers) } ? nil : 0.2
+    }
+
+    /// The user is still adding keys while a finger lands on the cards: nothing was chosen, so the new hotkey takes over with that finger.
+    private mutating func takeOver(_ next: Mode, _ hotkey: Hotkey) -> [Effect] {
+        guard case .list = state, !slid else { return [] } // the plugin cannot change under a finger that is choosing
+        let effects = [.close] + start(next, hotkey, continuing: true)
+        state = .armed
+        return effects
+    }
+
+    /// Shows the plugin although no finger has touched the pad yet. Letting go without a touch still does nothing.
+    public mutating func reveal() -> [Effect] {
+        guard isActive, !shown else { return [] }
+        shown = true
+        if mode == .launcher, state == .armed { state = .deck(nil, touch: nil) }
+        guard mode == .switcher else { return [.begin(mode)] }
+        revealed = .apps
+        return [.begin(mode), .openList(.apps)]
+    }
+
+    /// Letting go confirms whatever is chosen.
     private func commit() -> [Effect] {
         switch state {
-        case .span(let s), .waiting(let s), .resizing(_, let s): return [.snap(s)]
+        case .span(let s), .waiting(let s), .swipe(let s?): return [.snap(s)]
         case .list: return [.choose]
+        case .deck(let cell?, _): return [.launch(cell, keysDown: false)]
         default: return []
         }
     }
 
-    public mutating func cancel() -> [Effect] {
+    /// `reverting` also puts back what the controls changed.
+    public mutating func cancel(reverting: Bool = false) -> [Effect] {
         guard isActive else { return [] }
+        let revert = reverting && shown && mode == .controls
         state = .idle; blocked = true
-        return [.hide]
+        return revert ? [.revert, .hide] : [.hide]
     }
 
     /// The Undo key. First drops a placement that has not happened yet. Nil means the key is not for us.
     public mutating func undo() -> [Effect]? {
         guard isActive, mode == .windows || mode == .switcher else { return nil }
         switch state {
-        case .span, .waiting, .resizing:
+        case .span, .waiting, .swipe(.some):
             state = fingersDown ? .waitForLift : .armed
             return [.clearPreview]
         default: return [.undo]
@@ -170,7 +210,8 @@ public struct GestureMachine {
         case .windows: state = fingersDown ? .waitForLift : .armed
         case .switcher: state = .list(.apps, anchor: nil)
         case .cards: state = .list(.items, anchor: nil)
-        case .launcher: state = .launcher(cell: nil, opening: false)
+        case .launcher: state = .deck(nil, touch: nil)
+        case .controls: state = .controls(last: nil)
         }
     }
 
@@ -181,36 +222,39 @@ public struct GestureMachine {
         dot = nil; lean = nil
         guard isActive else { return [] }
         if touches.isEmpty { return lifted(at: time) }
+        used = true
         switch state {
         case .waitForLift: return []
         case .list(let list, let anchor): return browse(list, anchor, touches, at: time)
-        case .launcher(let cell, let opening): return launcher(cell, opening, touches)
+        case .deck(let cell, let touch): return deck(cell, touch, touches, at: time)
+        case .controls(let last): return adjust(last, touches, at: time)
         default: break
         }
+
+        if mode == .switcher, state == .armed, Self.half(touches[0]) == nil { state = .waitForLift; return [] }
 
         var effects: [Effect] = []
         var starting = state == .armed
         if case .waiting = state { starting = true } // touching again changes the choice
         if starting {
-            if case .waiting(let s) = state { pending = s } else { pending = nil }
-            startTime = time; origins = [:]; maxFingers = 0; moved = 0; right = 0; down = 0; firstID = touches[0].id
+            startTime = time; origins = [:]; maxFingers = 0; moved = 0; right = 0; down = 0; two = []; firstID = touches[0].id
         }
         if !shown {
             shown = true
             effects.append(.begin(mode))
         }
         follow(touches)
+        if mode == .controls { return effects + adjust(nil, touches, at: time) }
         if mode != .windows { return effects + open(touches[0]) }
 
         switch state {
         case .multi: return effects
-        case .resize(let from): return effects + resize(from, nil, touches)
-        case .resizing(let from, let now): return effects + resize(from, now, touches)
+        case .swipe(let now): return effects + swipe(now, touches)
         default: break
         }
         if touches.count > 1 {
-            right = 0; down = 0; two = touches
-            if touches.count == 2, let from = pending ?? current { state = .resize(from: from) } else { state = .multi }
+            two = touches
+            state = touches.count == 2 ? .swipe(nil) : .multi
             return effects + [.clearPreview]
         }
         guard let t = touches.first(where: { $0.id == firstID }), let origin = origins[firstID] else { return effects }
@@ -224,20 +268,35 @@ public struct GestureMachine {
         return effects
     }
 
-    /// Two fingers move the free edges of the window. A tap that hardly moves is left for `lifted`.
-    private mutating func resize(_ from: Span, _ now: Span?, _ touches: [Touch]) -> [Effect] {
+    /// Two fingers send the window to a side, a corner, the whole screen or the middle. A tap that hardly moves is left for `lifted`.
+    private mutating func swipe(_ now: Span?, _ touches: [Touch]) -> [Effect] {
         if touches.count > 2 { state = .multi; return now == nil ? [] : [.clearPreview] }
         let pairs = two.compactMap { a in touches.first { $0.id == a.id }.map { (a, $0) } }
         guard pairs.count == 2 else { return [] } // fingers rarely lift together
-        var dx = pairs.map { $1.x - $0.x }.reduce(0, +) / 2 * Self.padWidth, dy = pairs.map { $0.y - $1.y }.reduce(0, +) / 2 * Self.padHeight
-        if abs(dy) < 0.4 * abs(dx) { dy = 0 } else if abs(dx) < 0.4 * abs(dy) { dx = 0 } // a slide is never quite straight
-        right = Self.cells(dx, now: right, step: Self.resizeDistance)
-        down = Self.cells(dy, now: down, step: Self.resizeDistance)
-        if now == nil && right == 0 && down == 0 { return [] }
-        let span = from.resized(right: right, down: down), n = Double(span.grid)
+        let dx = pairs.map { $1.x - $0.x }.reduce(0, +) / 2 * Self.padWidth, dy = pairs.map { $0.y - $1.y }.reduce(0, +) / 2 * Self.padHeight
+        guard hypot(dx, dy) >= Self.swipeDistance else {
+            state = .swipe(nil) // back at the start: no choice
+            return now == nil ? [] : [.clearPreview]
+        }
+        let span = Span(swipe: dx, dy), n = Double(span.grid)
         dot = CGPoint(x: Double(span.cols.lowerBound + span.cols.upperBound + 1) / 2 / n, y: Double(span.rows.lowerBound + span.rows.upperBound + 1) / 2 / n)
-        state = .resizing(from: from, span)
+        state = .swipe(span)
         return span == now ? [] : [.preview(span)]
+    }
+
+    /// Slides on the left half change the brightness, on the right half the volume.
+    private mutating func adjust(_ last: Double?, _ touches: [Touch], at time: Double) -> [Effect] {
+        if last == nil { startTime = time; origins = [:]; moved = 0; maxFingers = 0; firstID = touches[0].id }
+        follow(touches)
+        guard maxFingers == 1, let t = touches.first(where: { $0.id == firstID }), let origin = origins[firstID] else {
+            state = .controls(last: 0) // two fingers only mute
+            return []
+        }
+        let y = t.y * Self.padHeight
+        guard let last else { state = .controls(last: y); return [] }
+        guard abs(y - last) > 0, moved >= Self.nudge else { return [] } // a finger that lands is not yet a slide
+        state = .controls(last: y)
+        return [.adjust(origin.x < 0.5 ? .brightness : .volume, by: (y - last) / Self.fullSlide)]
     }
 
     private mutating func follow(_ touches: [Touch]) {
@@ -245,19 +304,22 @@ public struct GestureMachine {
             if let o = origins[t.id] { moved = max(moved, Self.distance(o, t)) } else { origins[t.id] = t }
         }
         maxFingers = max(maxFingers, touches.count)
+        if moved >= Self.nudge { slid = true }
     }
 
     /// The first touch of everything except window management.
     private mutating func open(_ t: Touch) -> [Effect] {
         if mode == .launcher {
-            state = .launcher(cell: Self.cell(t), opening: true)
+            state = .deck(Self.cell(t), touch: DeckTouch(first: true))
+            dot = CGPoint(x: t.x, y: 1 - t.y)
             return [.hover(Self.cell(t))]
         }
         startTime = -.infinity // opening the cards is not a tap on one
-        let list = mode == .switcher ? Self.half(t) : .items
+        let list = mode == .switcher ? Self.half(t) ?? .apps : .items
         state = .list(list, anchor: t.y * Self.padHeight)
         lean = 0
-        return list == .items ? [] : [.openList(list)]
+        defer { revealed = nil }
+        return list == .items || list == revealed ? [] : [.openList(list)]
     }
 
     /// Cards stay open until the keys are released, so a long list can take several slides.
@@ -272,11 +334,13 @@ public struct GestureMachine {
             return []
         }
         let y = t.y * Self.padHeight
-        if list != .items, Self.half(origin) != list {
+        let half = Self.half(origin)
+        if list != .items, half == nil { return [] } // a slide in the middle belongs to neither list
+        if list != .items, let half, half != list {
             // The slide that changes the list must not move the old cards first.
             guard abs(t.y - origin.y) * Self.padHeight >= Self.openDistance else { return [] }
-            state = .list(Self.half(origin), anchor: y)
-            return [.openList(Self.half(origin))]
+            state = .list(half, anchor: y)
+            return [.openList(half)]
         }
         var effects: [Effect] = []
         let turn = Self.stepDistance / 2 + Self.stepSlack
@@ -287,12 +351,42 @@ public struct GestureMachine {
         return effects
     }
 
-    private mutating func launcher(_ cell: Int?, _ opening: Bool, _ touches: [Touch]) -> [Effect] {
+    /// One finger chooses a square. Two fingers move between pages and between apps and plugins.
+    private mutating func deck(_ cell: Int?, _ touch: DeckTouch?, _ touches: [Touch], at time: Double) -> [Effect] {
+        if touch == nil { startTime = time; origins = [:]; moved = 0; maxFingers = 0; two = []; firstID = touches[0].id }
+        var touch = touch ?? DeckTouch(before: cell)
         follow(touches)
-        let now = Self.cell(touches[0])
-        guard now != cell else { return [] }
-        state = .launcher(cell: now, opening: opening)
-        return [.hover(now)]
+        if maxFingers == 1 {
+            let now = Self.cell(touches[0])
+            dot = CGPoint(x: touches[0].x, y: 1 - touches[0].y)
+            state = .deck(now, touch: touch)
+            return now == cell ? [] : [.hover(now)]
+        }
+        if two.isEmpty { // the second finger: this is not a choice after all
+            two = touches
+            let back = touch.before ?? cell
+            state = .deck(back, touch: touch)
+            return back == cell ? [] : [.hover(back)]
+        }
+        let pairs = two.compactMap { a in touches.first { $0.id == a.id }.map { (a, $0) } }
+        guard maxFingers == 2, pairs.count == 2 else { return [] }
+        let sign = naturalScrolling ? 1.0 : -1.0
+        let left = sign * pairs.map { $0.x - $1.x }.reduce(0, +) / 2 * Self.padWidth, up = sign * pairs.map { $1.y - $0.y }.reduce(0, +) / 2 * Self.padHeight
+        if touch.axis == nil, max(abs(left), abs(up)) >= Self.openDistance { touch.axis = abs(left) > abs(up) ? .sides : .pages }
+        var effects: [Effect] = []
+        switch touch.axis {
+        case .sides where touch.steps == 0 && abs(left) >= Self.swipeDistance: // once per swipe
+            touch.steps = 1
+            effects = [.side(left > 0 ? 1 : -1)]
+        case .pages:
+            // The first page turns early, so a short swipe is enough.
+            let distance = abs(up) + Self.pageDistance - Self.swipeDistance, steps = Int(distance / Self.pageDistance) * (up < 0 ? -1 : 1)
+            if steps != touch.steps, abs(distance / Self.pageDistance - Double(abs(touch.steps))) > 0.2 { effects = [.page(steps - touch.steps)]; touch.steps = steps }
+        default: break
+        }
+        // A page has new squares, so nothing is chosen on it yet.
+        state = .deck(touch.steps == 0 && effects.isEmpty ? cell : nil, touch: touch)
+        return effects
     }
 
     private mutating func lifted(at time: Double) -> [Effect] {
@@ -306,15 +400,21 @@ public struct GestureMachine {
             guard maxFingers == 1 else { return [] }
             state = .armed; shown = false
             return [.pick]
-        case .launcher(let cell, let opening):
-            state = .launcher(cell: nil, opening: false)
-            if opening && quick { return [] } // the first tap only shows the squares
-            return cell.map { [.launch($0)] } ?? []
-        case .span(let s), .resizing(_, let s):
+        case .deck(let cell, let touch):
+            state = .deck(cell, touch: nil)
+            guard quick, let cell, let touch else { return [] }
+            if maxFingers == 2 { return touch.axis == nil ? [.peek(cell)] : [] }
+            guard maxFingers == 1, !touch.first else { return [] } // the first tap only shows the squares
+            state = .deck(nil, touch: nil) // opened, so letting go must not open it again. The deck stays for the next tap.
+            return [.launch(cell, keysDown: true)]
+        case .span(let s), .swipe(let s?):
             state = .waiting(s)
             return []
         case .waiting: return []
-        case .multi, .resize:
+        case .controls:
+            state = .controls(last: nil)
+            return maxFingers == 2 && quick ? [.mute] : []
+        case .multi, .swipe:
             state = .armed
             return maxFingers == 2 && quick ? [.tidy] : []
         default:
@@ -323,7 +423,7 @@ public struct GestureMachine {
         }
     }
 
-    private static func half(_ t: Touch) -> List { t.x < 0.5 ? .apps : .windows }
+    private static func half(_ t: Touch) -> List? { abs(t.x - 0.5) < middle ? nil : t.x < 0.5 ? .apps : .windows }
 
     private static func cell(_ t: Touch) -> Int {
         min(2, max(0, Int((1 - t.y) * 3))) * 3 + min(2, max(0, Int(t.x * 3)))
@@ -336,8 +436,8 @@ public struct GestureMachine {
 
     /// Cells moved. The dot starts at the middle of a cell, so it reaches the next one after half a step;
     /// the slack past that point stops flicker.
-    private static func cells(_ mm: Double, now: Int, step: Double = growDistance) -> Int {
-        let steps = mm / step
+    private static func cells(_ mm: Double, now: Int) -> Int {
+        let steps = mm / growDistance
         return abs(steps - Double(now)) < 0.5 + growSlack / growDistance ? now : Int(steps.rounded())
     }
 

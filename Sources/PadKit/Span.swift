@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 /// A rectangle of grid cells. Row 0 is the top. The window fills these cells, less the padding.
 public struct Span: Equatable, Sendable {
@@ -18,29 +19,20 @@ public struct Span: Equatable, Sendable {
         self.init(cols: min(c, c2)...max(c, c2), rows: min(r, r2)...max(r, r2), grid: grid)
     }
 
-    /// Twelfths hold every place on the other grids, so a window can be resized from any of them.
-    static let fine = 12
-
-    /// The closest place in twelfths to where a window is.
-    public init(closestTo f: CGRect, in screen: CGRect, padding: CGFloat) {
-        let area = screen.insetBy(dx: padding / 2, dy: padding / 2), f = f.insetBy(dx: -padding / 2, dy: -padding / 2), n = Self.fine
-        func cells(_ a: CGFloat, _ b: CGFloat, _ length: CGFloat) -> ClosedRange<Int> {
-            let first = min(n - 1, max(0, Int((a / length * CGFloat(n)).rounded())))
-            return first...min(n - 1, max(first, Int((b / length * CGFloat(n)).rounded()) - 1))
+    /// Where a swipe with two fingers puts the window: halves to the sides, quarters to the corners,
+    /// the whole screen up, and the middle down. `dx` and `dy` are to the right and down.
+    init(swipe dx: Double, _ dy: Double) {
+        let eighth = Int((atan2(dy, dx) / (.pi / 4)).rounded())
+        switch eighth {
+        case 0: self.init(cols: 1...1, rows: 0...1, grid: 2)
+        case 1: self.init(cols: 1...1, rows: 1...1, grid: 2)
+        case 2: self.init(cols: 2...9, rows: 1...10, grid: 12)
+        case 3: self.init(cols: 0...0, rows: 1...1, grid: 2)
+        case -1: self.init(cols: 1...1, rows: 0...0, grid: 2)
+        case -2: self.init(cols: 0...0, rows: 0...0, grid: 1)
+        case -3: self.init(cols: 0...0, rows: 0...0, grid: 2)
+        default: self.init(cols: 0...0, rows: 0...1, grid: 2)
         }
-        self.init(cols: cells(f.minX - area.minX, f.maxX - area.minX, area.width), rows: cells(f.minY - area.minY, f.maxY - area.minY, area.height), grid: n)
-    }
-
-    /// Moves the edges that face the rest of the screen, in twelfths. Edges at the side of the screen stay there.
-    func resized(right: Int, down: Int) -> Span {
-        let k = Self.fine / grid, last = Self.fine - 1, least = 3
-        func move(_ r: ClosedRange<Int>, _ n: Int) -> ClosedRange<Int> {
-            let a = r.lowerBound * k, b = (r.upperBound + 1) * k - 1
-            if n == 0 { return a...b }
-            let movesFirst = b == last && (a > 0 || n > 0)
-            return movesFirst ? min(max(0, a + n), max(a, b - least + 1))...b : a...max(min(last, b + n), min(b, a + least - 1))
-        }
-        return Span(cols: move(cols, right), rows: move(rows, down), grid: Self.fine)
     }
 
     /// `screen` uses a top-left origin. The padding is the same between windows and at the screen edges.
@@ -49,18 +41,6 @@ public struct Span: Equatable, Sendable {
         let w = area.width / CGFloat(grid), h = area.height / CGFloat(grid)
         return CGRect(x: area.minX + CGFloat(cols.lowerBound) * w, y: area.minY + CGFloat(rows.lowerBound) * h,
                       width: CGFloat(cols.count) * w, height: CGFloat(rows.count) * h).insetBy(dx: padding / 2, dy: padding / 2)
-    }
-
-    /// Whether a window is part of an arrangement you can see: it sits on grid cells, and so does another window beside it.
-    /// A window that takes the whole screen, or sits alone, is not. `others` are the other windows, front first.
-    public static func isInLayout(_ f: CGRect, others: [CGRect], in screen: CGRect, padding: CGFloat) -> Bool {
-        func area(_ r: CGRect) -> CGFloat { r.isNull ? 0 : r.width * r.height }
-        guard isTile(f, in: screen, padding: padding) else { return false }
-        return others.enumerated().contains { i, o in
-            isTile(o, in: screen, padding: padding)
-                && area(o.intersection(f)) < 0.1 * min(area(o), area(f))
-                && !others[..<i].contains { area($0.intersection(o)) > 0.5 * area(o) } // hidden behind something
-        }
     }
 
     /// Where each window should go so that all of them sit on the grid with exact padding. Nil means it already does.
@@ -84,8 +64,8 @@ public struct Span: Equatable, Sendable {
 
     /// On whole cells of any grid, but not the whole screen. The tolerance allows for other apps' gaps,
     /// and for windows that only resize in steps, such as terminals.
-    static func isTile(_ f: CGRect, in screen: CGRect, padding: CGFloat, tolerance: CGFloat = 16) -> Bool {
-        for grid in [2, 3, 4, fine] {
+    public static func isTile(_ f: CGRect, in screen: CGRect, padding: CGFloat, tolerance: CGFloat = 16) -> Bool {
+        for grid in [2, 3, 4, 12] {
             for s in all(grid: grid) where s.cols.count < grid || s.rows.count < grid {
                 let s = s.frame(in: screen, padding: padding)
                 if max(abs(s.minX - f.minX), abs(s.maxX - f.maxX), abs(s.minY - f.minY), abs(s.maxY - f.maxY)) <= tolerance { return true }

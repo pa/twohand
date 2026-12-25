@@ -19,13 +19,7 @@ final class Setup: ObservableObject {
     init() { hand = settings.hand; hotkeys = settings.hotkeys }
 
     func suggestion(_ id: String) -> Hotkey? {
-        if let s = suggested[id] { return s }
-        return switch id {
-        case "switcher": Hotkey(.fn)
-        case "windows": Hotkey(hand == .left ? [.fn, .control] : [.fn, .command])
-        case "launcher": Hotkey(.fn, key: 49)
-        default: nil
-        }
+        suggested[id] ?? Settings.suggestion(id, hand)
     }
 
     /// The old hotkeys come back as suggestions in the same place for the other hand.
@@ -126,7 +120,7 @@ struct SetupView: View {
             Spacer()
             if on { Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green) } else { Button("Allow\u{2026}", action: allow) }
         }
-        .padding(16).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+        .padding(16).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private var hand: some View {
@@ -164,18 +158,18 @@ struct SetupView: View {
         VStack(spacing: 18) {
             GeometryReader { g in
                 let f = setup.place.frame(in: CGRect(origin: .zero, size: g.size), padding: 6)
-                RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.gradient)
+                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.accentColor.gradient)
                     .overlay(alignment: .topLeading) {
                         HStack(spacing: 4) { ForEach(0..<3, id: \.self) { _ in Circle().fill(.white.opacity(0.6)).frame(width: 6, height: 6) } }.padding(7)
                     }
                     .frame(width: f.width, height: f.height).position(x: f.midX, y: f.midY)
                     .animation(reduceMotion ? nil : .spring(duration: 0.35, bounce: 0.1), value: setup.place)
             }
-            .frame(width: 340, height: 213).background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
+            .frame(width: 340, height: 213).background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .accessibilityElement().accessibilityLabel("Practice window")
             VStack(alignment: .leading, spacing: 12) {
                 if let h = setup.hotkeys["windows"] {
-                    task(setup.placed, "Hold \(text(h)), touch a corner of the trackpad, then let go of the keys.", setup.placed ? "Placed. Slide two fingers to resize it." : nil)
+                    task(setup.placed, "Hold \(text(h)), touch a corner of the trackpad, then let go of the keys.", setup.placed ? "Placed. Now swipe two fingers left: that is half the screen." : nil)
                 }
                 if let h = setup.hotkeys["switcher"] {
                     task(setup.opened != nil, "Hold \(text(h)), slide down the trackpad to a card, then let go.", setup.opened.map { "You opened \($0)." })

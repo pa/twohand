@@ -1,5 +1,4 @@
 import AppKit
-import Carbon
 import CMultitouch
 import PadKit
 
@@ -73,9 +72,6 @@ final class Input {
         machine.hotkeys = all; machine.hand = hand
     }
 
-    /// Where the window is, so two fingers can resize it from there.
-    func setCurrent(_ span: Span?) { lock.lock(); machine.current = span; lock.unlock() }
-
     func enter(_ mode: Mode) { lock.lock(); machine.enter(mode); lock.unlock() }
 
     func setGrid(_ n: Int) { lock.lock(); machine.grid = n; lock.unlock() }
@@ -83,9 +79,7 @@ final class Input {
     /// Ends a session whose key-up never arrived, for example after a password field took over the keyboard.
     func endIfKeyReleased() {
         lock.lock(); defer { lock.unlock() }
-        let up = Keys.codes(for: machine.hand).contains { m in machine.held.modifiers.contains(m.key) && !m.codes.contains { CGEventSource.keyState(.hidSystemState, key: CGKeyCode($0)) } }
-            // A key we caught always reads as up, so ask instead whether its key-up can still reach us.
-            || machine.held.key != nil && IsSecureEventInputEnabled()
+        let up = !Keys.baseCodes(for: machine.hand).contains { CGEventSource.keyState(.hidSystemState, key: CGKeyCode($0)) }
         if machine.isActive && up { emit(machine.cancel()) }
     }
 
@@ -99,6 +93,16 @@ final class Input {
 
     private func emit(_ effects: [Effect]) {
         if !effects.isEmpty { DispatchQueue.main.async { self.onUpdate?(effects, nil, nil) } }
+    }
+
+    /// Call with the lock held.
+    private func revealSoon() {
+        guard let delay = machine.revealDelay else { return }
+        let session = machine.starts
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
+            lock.lock(); defer { lock.unlock() }
+            if machine.starts == session { emit(machine.reveal()) }
+        }
     }
 
     private func handleTouches(_ raw: UnsafeBufferPointer<MTTouch>, at time: Double) {
@@ -123,19 +127,21 @@ final class Input {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
-            if machine.held.key != nil { emit(machine.cancel()) } // its key-up may be lost
             swallowedKeys = []
             return false
         case .flagsChanged:
             let keys = Keys(flags: event.flags.rawValue, hand: machine.hand)
             if machine.isActive {
                 // Tap-to-click can fire just after the finger lifts.
-                if touched && !keys.isSuperset(of: machine.held.modifiers) { swallowClicksUntil = now + 0.3 }
+                if touched && !keys.contains(.fn) { swallowClicksUntil = now + 0.3 }
             } else {
                 touched = false
                 if !enabled || paused || buttonDown { machine.modifiers = keys; return false }
             }
+            if !machine.isActive { machine.naturalScrolling = UserDefaults.standard.object(forKey: "com.apple.swipescrolldirection") as? Bool ?? true }
+            let before = machine.starts
             emit(machine.keys(keys))
+            if machine.starts != before { revealSoon() }
             return false
         case .keyDown:
             let code = event.getIntegerValueField(.keyboardEventKeycode), again = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
@@ -146,10 +152,12 @@ final class Input {
                 return true
             }
             let wasActive = machine.isActive
+            let before = machine.starts
             if enabled, !again, !buttonDown, let effects = machine.keyDown(Int(code)) {
                 if !wasActive { touched = false }
                 swallowedKeys.insert(Int(code))
                 emit(effects)
+                if machine.starts != before { revealSoon() }
                 return true
             }
             guard machine.isActive else { return false }
@@ -159,13 +167,11 @@ final class Input {
                 return true
             }
             // Any other key ends the session, so Fn+arrow and similar still work. Only Esc is consumed.
-            emit(machine.cancel())
+            emit(machine.cancel(reverting: code == Self.escKey))
             if code == Self.escKey { swallowedKeys.insert(Int(code)) }
             return code == Self.escKey
         case .keyUp:
             let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
-            if touched && machine.isActive && machine.held.key == code { swallowClicksUntil = now + 0.3 }
-            emit(machine.keyUp(code))
             return swallowedKeys.remove(code) != nil
         case .leftMouseDown, .rightMouseDown:
             if machine.isActive || now < swallowClicksUntil {

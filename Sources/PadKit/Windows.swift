@@ -53,12 +53,6 @@ public enum Windows {
         }
     }
 
-    /// Frames of every other window on this desktop, front first.
-    public static func others(than w: AXUIElement) -> [CGRect] {
-        let own = id(w)
-        return onScreen().filter { $0.id != own }.map(\.frame)
-    }
-
     /// Normal windows you can see on this screen, front first. Ones mostly covered by a single window are left out.
     public static func visible(on screen: CGRect) -> [(window: AXUIElement, frame: CGRect)] {
         func area(_ r: CGRect) -> CGFloat { r.isNull ? 0 : r.width * r.height }
