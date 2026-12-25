@@ -9,10 +9,7 @@ final class Setup: ObservableObject {
     @Published var hotkeys: [String: Hotkey]
     @Published var allowed = AXIsProcessTrusted()
     @Published var previews = Previews.allowed
-    /// The practice window.
-    @Published var place = Span(cols: 3...8, rows: 3...8, grid: 12)
-    @Published var placed = false
-    @Published var opened: String?
+    let tour = Tour()
     private var suggested: [String: Hotkey] = [:]
     private let settings = Settings.shared
 
@@ -30,10 +27,16 @@ final class Setup: ObservableObject {
     }
 
     func save() { settings.use(hand, hotkeys) }
+
+    func startTour() {
+        step = .practice
+        tour.start(hotkeys, hasApps: (0..<Deck.size).contains { settings.deckApps[$0] != nil })
+    }
 }
 
 struct SetupView: View {
     @ObservedObject var setup: Setup
+    @ObservedObject var tour: Tour
     let allowPreviews: () -> Void
     let done: () -> Void
     @ObservedObject private var settings = Settings.shared
@@ -51,7 +54,7 @@ struct SetupView: View {
                 case .access: access
                 case .hand: hand
                 case .hotkeys: hotkeys
-                case .practice: practice
+                case .practice: TourView(tour: tour, hotkeys: setup.hotkeys, hand: setup.hand)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -63,8 +66,12 @@ struct SetupView: View {
                 }
                 .accessibilityElement().accessibilityLabel("Step \(setup.step.rawValue + 1) of 4")
                 Spacer()
-                Button(setup.step == .practice ? "Done" : "Continue") { setup.step == .practice ? done() : go(1) }
-                    .keyboardShortcut(.defaultAction).disabled(setup.step == .access && !setup.allowed)
+                if setup.step == .practice && tour.lesson != nil {
+                    Button("Skip Tour", action: done)
+                } else {
+                    Button(setup.step == .practice ? "Done" : "Continue") { setup.step == .practice ? done() : go(1) }
+                        .keyboardShortcut(.defaultAction).disabled(setup.step == .access && !setup.allowed)
+                }
             }
             .padding(20)
         }
@@ -77,7 +84,10 @@ struct SetupView: View {
 
     private func go(_ d: Int) {
         if setup.step == .hotkeys && d > 0 { setup.save() }
-        withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) { setup.step = Setup.Step(rawValue: setup.step.rawValue + d)! }
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) {
+            let new = Setup.Step(rawValue: setup.step.rawValue + d)!
+            if new == .practice { setup.startTour() } else { setup.step = new }
+        }
     }
 
     private var title: String {
@@ -85,7 +95,7 @@ struct SetupView: View {
         case .access: "Welcome to Twohand"
         case .hand: "Which hand is on the trackpad?"
         case .hotkeys: "Choose your hotkeys"
-        case .practice: "Try it"
+        case .practice: tour.lesson != nil ? "Try it" : tour.lessons.isEmpty ? "No hotkeys yet" : "You're ready"
         }
     }
 
@@ -94,7 +104,7 @@ struct SetupView: View {
         case .access: "Hold a hotkey and use the trackpad to place windows and switch between them."
         case .hand: "Your other hand holds the keys. The keys it can reach are lit."
         case .hotkeys: "Hold \(Keys.fn.text(setup.hand)), alone or with other lit keys. You can change these at any time."
-        case .practice: "This only moves the practice window. Your own windows stay where they are."
+        case .practice: tour.lesson == nil ? "" : "This is only practice. Your own windows stay where they are."
         }
     }
 
@@ -152,54 +162,5 @@ struct SetupView: View {
             }
             .frame(width: 500)
         }
-    }
-
-    private var practice: some View {
-        VStack(spacing: 18) {
-            GeometryReader { g in
-                let f = setup.place.frame(in: CGRect(origin: .zero, size: g.size), padding: 6)
-                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.accentColor.gradient)
-                    .overlay(alignment: .topLeading) {
-                        HStack(spacing: 4) { ForEach(0..<3, id: \.self) { _ in Circle().fill(.white.opacity(0.6)).frame(width: 6, height: 6) } }.padding(7)
-                    }
-                    .frame(width: f.width, height: f.height).position(x: f.midX, y: f.midY)
-                    .animation(reduceMotion ? nil : .spring(duration: 0.35, bounce: 0.1), value: setup.place)
-            }
-            .frame(width: 340, height: 213).background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .accessibilityElement().accessibilityLabel("Practice window")
-            VStack(alignment: .leading, spacing: 12) {
-                if let h = setup.hotkeys["windows"] {
-                    task(setup.placed, "Hold \(text(h)), touch a corner of the trackpad, then let go of the keys.", setup.placed ? "Placed. Now swipe two fingers left: that is half the screen." : nil)
-                }
-                if let h = setup.hotkeys["switcher"] {
-                    task(setup.opened != nil, "Hold \(text(h)), slide down the trackpad to a card, then let go.", setup.opened.map { "You opened \($0)." })
-                }
-                if setup.hotkeys["windows"] == nil && setup.hotkeys["switcher"] == nil {
-                    Text("Go back and set a hotkey for Window Management or the Switcher to practice.").foregroundStyle(.secondary)
-                }
-            }
-            .frame(width: 440, alignment: .leading)
-        }
-    }
-
-    private func text(_ h: Hotkey) -> String { h.text(setup.hand, name: Keyboard.typed) }
-
-    private func task(_ done: Bool, _ what: String, _ note: String?) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: done ? "checkmark.circle.fill" : "circle").foregroundStyle(done ? .green : .secondary).accessibilityLabel(done ? "Done" : "To do")
-            VStack(alignment: .leading, spacing: 2) {
-                Text(what)
-                Text(note ?? " ").font(.callout).foregroundStyle(.secondary)
-            }
-        }
-    }
-}
-
-/// Stand-ins for apps and windows, so practice opens nothing.
-struct PracticeCards: CardSource {
-    let id: String
-    func entries(for pid: pid_t) -> [Entry] {
-        [("Notes", "note.text"), ("Mail", "envelope"), ("Music", "music.note"), ("Photos", "photo"), ("Maps", "map")]
-            .map { Entry(Card(title: $0.0, detail: "Practice", icon: Card.symbol($0.1)), .nothing) }
     }
 }

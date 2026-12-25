@@ -5,6 +5,7 @@ struct SettingsView: View {
     @ObservedObject var settings = Settings.shared
     /// Opens the setup window, for another hand if one is given.
     let setUp: (Hand?) -> Void
+    let tour: () -> Void
 
     var body: some View {
         Form {
@@ -12,7 +13,12 @@ struct SettingsView: View {
                 Picker("Trackpad hand", selection: Binding(get: { settings.hand.other }, set: { setUp($0.other) })) {
                     Text("Left").tag(Hand.left); Text("Right").tag(Hand.right)
                 }.pickerStyle(.segmented)
-                LabeledContent("Hotkeys and practice") { Button("Set Up Again\u{2026}") { setUp(nil) } }
+                LabeledContent("Hotkeys and practice") {
+                    HStack {
+                        Button("Take the Tour\u{2026}", action: tour)
+                        Button("Set Up Again\u{2026}") { setUp(nil) }
+                    }
+                }
             }
             Section {
                 ForEach(Feature.all) { f in

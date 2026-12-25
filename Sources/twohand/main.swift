@@ -47,7 +47,7 @@ final class App: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ note: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "rectangle.split.3x3", accessibilityDescription: "Twohand")
+        statusItem.button?.image = MenuIcon.image
         let menu = NSMenu()
         toggle = menu.addItem(withTitle: "Enabled", action: #selector(toggleEnabled), keyEquivalent: "")
         toggle.target = self; toggle.state = .on
@@ -80,7 +80,7 @@ final class App: NSObject, NSApplicationDelegate {
 
     @objc private func openSettings() {
         if settingsWindow == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView { [weak self] in self?.openSetup(hand: $0) }))
+            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(setUp: { [weak self] in self?.openSetup(hand: $0) }, tour: { [weak self] in self?.openSetup(tour: true) })))
             w.title = "Twohand Settings"
             w.styleMask = [.titled, .closable, .miniaturizable]
             w.isReleasedWhenClosed = false
@@ -91,12 +91,13 @@ final class App: NSObject, NSApplicationDelegate {
         settingsWindow?.makeKeyAndOrderFront(nil)
     }
 
-    private func openSetup(hand: Hand? = nil) {
+    private func openSetup(hand: Hand? = nil, tour: Bool = false) {
         let setup = Setup()
         if settings.isSetUp { setup.step = .hand }
         if let hand { setup.hand = hand; setup.step = .hotkeys }
+        if tour { setup.startTour() }
         self.setup = setup
-        let view = SetupView(setup: setup, allowPreviews: { [weak self] in self?.askForPreviews() }) { [weak self] in
+        let view = SetupView(setup: setup, tour: setup.tour, allowPreviews: { [weak self] in self?.askForPreviews() }) { [weak self] in
             self?.settings.isSetUp = true
             self?.setupWindow?.close()
         }
@@ -186,7 +187,7 @@ final class App: NSObject, NSApplicationDelegate {
         case .tidy: tidy()
         case .undo:
             tick()
-            if practicing { return }
+            if practicing { setup?.tour.undo(); return }
             let old = undo
             undo = []
             ax.async { old.forEach { Windows.setFrame($0.window, $0.frame) } }
@@ -302,7 +303,7 @@ final class App: NSObject, NSApplicationDelegate {
             return
         }
         guard let app = InstalledApp(id: id) else { NSSound.beep(); return }
-        if practicing { setup?.opened = app.name; return }
+        if practicing { tick(); setup?.tour.opened(app.name); return }
         let running = NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == id && $0.activationPolicy == .regular }
         if let running { aim(at: running.processIdentifier) { Windows.activate(running) } }
         // Also for an app that is open: it makes a window if there is none, as a click in the Dock does.
@@ -404,7 +405,7 @@ final class App: NSObject, NSApplicationDelegate {
         guard let entries, entries.indices.contains(selected) else { if keyIsDown { close() }; return }
         let entry = entries[selected]
         if keyIsDown { close() }
-        if practicing { setup?.opened = entry.card.title; return }
+        if practicing { setup?.tour.picked(entry.card.title, from: shown); return }
         if let first = pair, entry.pid != nil, !same(first, entry) { pair = nil; sideBySide(first, entry); return }
         pair = nil
         switch entry.pick {
@@ -467,7 +468,7 @@ final class App: NSObject, NSApplicationDelegate {
 
     private func snap(_ span: Span) {
         if practicing {
-            setup?.place = span; setup?.placed = true
+            setup?.tour.placed(span, swiped: span.grid != settings.grid || settings.grid == 2) // a swipe has its own grids
             return
         }
         placements += 1 // a pick still in progress must not fill over this
