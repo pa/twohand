@@ -7,7 +7,7 @@ struct SettingsView: View {
     let setUp: (Hand?) -> Void
     let tour: () -> Void
     let allowPreviews: () -> Void
-    @State private var access = AXIsProcessTrusted()
+    @State private var access = Access.allowed
     @State private var recording = Previews.allowed
 
     var body: some View {
@@ -41,9 +41,8 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
             }
             Section("Permissions") {
-                permission("Accessibility", "Needed to move windows and read your hotkeys.", access) {
-                    if !access { AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
-                    open("Privacy_Accessibility")
+                permission(Access.name, "Needed to move windows and read your hotkeys." + (access ? "" : " " + Access.steps), access) {
+                    if access { Access.openPage() } else { Access.ask() }
                 }
                 permission("Screen Recording", "Optional. Shows a picture of each window when you switch. Pictures never leave your Mac.", recording) {
                     if recording { open("Privacy_ScreenCapture") } else { allowPreviews() }
@@ -56,7 +55,7 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 580, height: 720)
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
-            if access != AXIsProcessTrusted() { access.toggle() }
+            if access != Access.allowed { access.toggle() }
             if recording != Previews.allowed { recording.toggle() }
         }
     }

@@ -65,7 +65,7 @@ final class App: NSObject, NSApplicationDelegate {
         }
         useSettings()
         if !settings.isSetUp { openSetup() } else {
-            AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+            Access.prompt()
         }
         waitForAccess()
     }
@@ -123,7 +123,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     private func waitForAccess() {
-        guard AXIsProcessTrusted() else {
+        guard Access.allowed else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.waitForAccess() }
             return
         }
@@ -146,7 +146,7 @@ final class App: NSObject, NSApplicationDelegate {
         ax.async { ids.compactMap(InstalledApp.init(id:)).forEach { _ = $0.icon } }
         log.notice("ready, previews \(Previews.allowed, privacy: .public)")
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
-            // A live event tap without Accessibility access can block clicks system-wide, so quit at once.
+            // A live event tap without permission can block clicks system-wide, so quit at once.
             if !AXIsProcessTrusted() { Input.shared.stop(); exit(1) }
             Input.shared.endIfKeyReleased()
         }

@@ -35,7 +35,7 @@ Twohand needs macOS 14 or later and a trackpad.
 
 Twohand asks for two permissions:
 
-- **Accessibility**, to move windows and read your hotkeys.
+- **System & App Protection Override** (called Accessibility before macOS 27), to move windows and read your hotkeys. In System Settings, click **+**, choose Twohand, then **Override System Protections**. macOS lists everything this could allow; Twohand only moves windows, reads its hotkeys and the trackpad, and opens your apps.
 - **Screen Recording**, only for the window pictures in the switcher. You can leave it off. The pictures never leave your Mac.
 
 ## Build it yourself

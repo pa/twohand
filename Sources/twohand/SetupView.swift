@@ -7,7 +7,7 @@ final class Setup: ObservableObject {
     @Published var step = Step.access
     @Published var hand: Hand { didSet { if hand != oldValue { mirror(from: oldValue) } } }
     @Published var hotkeys: [String: Hotkey]
-    @Published var allowed = AXIsProcessTrusted()
+    @Published var allowed = Access.allowed
     @Published var previews = Previews.allowed
     let tour = Tour()
     private var suggested: [String: Hotkey] = [:]
@@ -77,7 +77,7 @@ struct SetupView: View {
         }
         .frame(width: 620, height: 600)
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
-            if setup.allowed != AXIsProcessTrusted() { setup.allowed.toggle() }
+            if setup.allowed != Access.allowed { setup.allowed.toggle() }
             if setup.previews != Previews.allowed { setup.previews.toggle() }
         }
     }
@@ -112,9 +112,7 @@ struct SetupView: View {
 
     private var access: some View {
         VStack(spacing: 12) {
-            permission("accessibility", "Accessibility", "Needed to move windows and read your hotkeys.", setup.allowed) {
-                AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-            }
+            permission("accessibility", Access.name, "Needed to move windows and read your hotkeys." + (setup.allowed ? "" : " " + Access.steps), setup.allowed, Access.ask)
             permission("rectangle.on.rectangle", "Screen Recording", "Optional. Shows a picture of each window when you switch. Pictures never leave your Mac.", setup.previews, allowPreviews)
         }
         .frame(width: 500)
