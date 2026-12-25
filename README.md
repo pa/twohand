@@ -18,7 +18,7 @@ You choose the hotkeys. These are the ones Twohand suggests for the left hand.
 | `fn` | Slide on the left half | Switch apps |
 | | Slide on the right half | Switch between windows of one app |
 | | Tap two fingers on a card | Put it side by side with the next one you pick |
-| `fn` `space` | Tap a square | Open an app from the Deck |
+| `fn` `⇧` | Tap a square | Open an app from the Deck |
 | | Swipe two fingers | More pages, or plugins to the side |
 
 Once your fingers know the way, you can turn off what a plugin shows on the screen. The gestures stay the same.
