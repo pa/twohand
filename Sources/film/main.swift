@@ -360,14 +360,10 @@ struct Shot { var x, y, zoom: Double } // what the camera looks at, in the wide 
         let from = said("Touch to place") - 0.1, intro = intro
         self.from = from; to = said("Twohand") - 0.15
         let wide = Shot(x: 960, y: 540, zoom: 1)
-        moves = [(0, 0, Shot(x: 1330, y: 594, zoom: 3)), (1.75, 0.85, Shot(x: 1440, y: 809, zoom: 2.1)), (3.75, 1.1, wide)]
-        // Frame the action and the trackpad together, then step back for the result.
-        for (title, shot) in [("Slide to switch apps", Shot(x: 1080, y: 600, zoom: 1.2)), ("Slide to switch windows", Shot(x: 1080, y: 600, zoom: 1.2)),
-                              ("Swipe to snap", Shot(x: 1080, y: 610, zoom: 1.2)), ("Tap to open", Shot(x: 1080, y: 600, zoom: 1.2))] {
-            let hold = log.first { $0.title == title && !$0.keys.isEmpty }!.time, release = log.first { $0.title == title && $0.time > hold && $0.keys.isEmpty }!.time
-            moves += [(hold - from + intro - 0.45, 0.9, shot), (release - from + intro - 0.1, 0.9, wide)]
-        }
-        moves.append((intro + to - from, 1.1, Shot(x: 1640, y: 809, zoom: 3.4)))
+        moves = [(0, 0, Shot(x: 1345, y: 660, zoom: 2.1)), (1.6, 1.2, Shot(x: 1440, y: 790, zoom: 2.1)), (3.55, 1.5, wide)]
+        // One slow step closer for the switcher and everything after it. The frame then stays still until the end.
+        let closer = said("Slide to switch apps") - from + intro
+        moves += [(closer - 0.5, 1.6, Shot(x: 1068, y: 566, zoom: 1.1)), (intro + to - from, 1.4, Shot(x: 960, y: 540, zoom: 1.25))]
     }
 
     func camera(_ t: Double) -> Shot {

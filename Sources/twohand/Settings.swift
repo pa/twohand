@@ -15,6 +15,8 @@ final class Settings: ObservableObject {
     @Published var deckPlugins: Deck { didSet { saved.set(deckPlugins.ids, forKey: "places") } }
     /// No window pictures while the screen is shared or recorded.
     @Published var hidesPreviews: Bool { didSet { saved.set(hidesPreviews, forKey: "hidesPreviews") } }
+    /// Plugins that work without showing anything on the screen.
+    @Published var hidden: Set<String> { didSet { saved.set(hidden.sorted(), forKey: "hidden") } }
     /// The hand on the keys.
     @Published private(set) var hand: Hand { didSet { saved.set(hand.rawValue, forKey: "hand") } }
     @Published var hotkeys: [String: Hotkey] { didSet { save(); changed() } }
@@ -38,6 +40,7 @@ final class Settings: ObservableObject {
         plugins.fill(ids)
         deckPlugins = plugins
         hidesPreviews = saved.object(forKey: "hidesPreviews") as? Bool ?? true
+        hidden = Set(saved.stringArray(forKey: "hidden") ?? [])
         let hand = Hand(rawValue: saved.string(forKey: "hand") ?? "") ?? .left
         self.hand = hand
         hotkeys = (keys ?? [:]).filter { k, _ in Feature.all.contains { $0.id == k } }.compactMapValues { v in

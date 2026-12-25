@@ -58,6 +58,8 @@ public final class Overlay: NSPanel {
     private var note: String?
     private var previewing = false
     private var showing = false
+    /// Works as usual but shows nothing, for people who know the gestures by heart.
+    public var isQuiet = false { didSet { if showing && isQuiet != oldValue { fade(self, to: isQuiet ? 0 : 1, 0.14) } } }
 
     private static let miniSize = CGSize(width: 264, height: 168), miniInset: CGFloat = 12, gap: CGFloat = 2.5
     private static let flowSize = CGSize(width: 980, height: 400), floor: CGFloat = 122 // where the cards stand
@@ -145,7 +147,7 @@ public final class Overlay: NSPanel {
         if !showing { alphaValue = 0 }
         showing = true
         orderFrontRegardless()
-        fade(self, to: 1, 0.14)
+        fade(self, to: isQuiet ? 0 : 1, 0.14)
     }
 
     private func layOut() {

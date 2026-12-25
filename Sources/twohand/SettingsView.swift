@@ -26,7 +26,13 @@ struct SettingsView: View {
             Section {
                 ForEach(Feature.all) { f in
                     PluginRow(feature: f)
-                    f.options()
+                    Group {
+                        Toggle(isOn: Binding(get: { !settings.hidden.contains(f.id) }, set: { if $0 { settings.hidden.remove(f.id) } else { settings.hidden.insert(f.id) } })) {
+                            Text("Show on screen")
+                            Text("Turn this off once your fingers know the way. The gestures stay the same.")
+                        }
+                        f.options()
+                    }
                         .padding(.leading, PluginRow.indent) // under the plugin's name
                         .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + PluginRow.indent }
                 }

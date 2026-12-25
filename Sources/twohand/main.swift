@@ -212,12 +212,18 @@ final class App: NSObject, NSApplicationDelegate {
         self.mode = mode
         visible = true
         Cursor.hide()
+        overlay.isQuiet = isQuiet(mode)
         overlay.begin(on: screen, grid: settings.grid, padding: padding, pad: mode == .windows)
         switch mode {
         case .windows, .switcher: break // the gestures say what to show
         case .launcher: deckSide = .apps; deckPage = 0; showDeck()
         case .cards: break // only the deck opens these, and it shows them itself
         }
+    }
+
+    /// The tour always shows what it teaches.
+    private func isQuiet(_ mode: Mode) -> Bool {
+        !practicing && Feature.all.contains { $0.mode == mode && settings.hidden.contains($0.id) }
     }
 
     /// Hides everything. The keys may still be down.
@@ -317,6 +323,7 @@ final class App: NSObject, NSApplicationDelegate {
     private func peek(_ i: Int) {
         guard deckSide == .apps, let id = deck[deckPage * Deck.size + i], let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == id }) else { return }
         mode = .cards("windows")
+        overlay.isQuiet = false // nobody knows these cards by heart
         Input.shared.enter(mode)
         show(WindowsSource(), of: app.processIdentifier)
     }
@@ -324,6 +331,7 @@ final class App: NSObject, NSApplicationDelegate {
     /// Opens a plugin from the deck.
     private func enter(_ f: Feature) {
         mode = f.mode
+        overlay.isQuiet = isQuiet(f.mode)
         Input.shared.enter(f.mode)
         request += 1; loading = false; entries = nil
         switch f.mode {
@@ -388,7 +396,7 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
 
-    private var showsPreviews: Bool { settings.previews && !(settings.hidesPreviews && Previews.isScreenShared) }
+    private var showsPreviews: Bool { settings.previews && !overlay.isQuiet && !(settings.hidesPreviews && Previews.isScreenShared) }
 
     private func loadPictures(_ ids: [CGWindowID]) {
         let ids = ids.filter { !asked.contains($0) }, current = session
