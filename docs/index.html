@@ -31,10 +31,9 @@ h1 span:nth-child(2) { animation-delay: .12s; } h1 span:nth-child(3) { animation
 @keyframes word { from { opacity: 0; translate: 0 .15em; color: var(--blue); } 45% { opacity: 1; color: var(--blue); } }
 h2 { font-size: clamp(1.75rem, 1.3rem + 1.8vw, 2.75rem); font-weight: 650; }
 h3 { font-size: 1.375rem; font-weight: 600; }
-p { text-wrap: pretty; }
 .soft { color: var(--soft); }
 .hero { padding-block: clamp(2.5rem, 7vw, 5.5rem) 3rem; display: grid; gap: 1.35rem; justify-items: center; text-align: center; }
-.hero > p { font-size: clamp(1.125rem, 1rem + .6vw, 1.4rem); max-width: 36rem; }
+.hero > p { text-wrap: balance; font-size: clamp(1.125rem, 1rem + .6vw, 1.4rem); max-width: 36rem; }
 .button { display: inline-block; background: var(--button); color: #fff; text-decoration: none; font-weight: 600; padding: .8rem 1.6rem; border-radius: 1rem; }
 .button:hover { background: #0077ed; }
 .hero small { font-size: .9375rem; }
@@ -66,7 +65,8 @@ kbd { font: inherit; font-size: .9em; background: #ffffff1a; border-radius: .4re
 ol { list-style: none; padding: 0; counter-reset: step; }
 ol .card { counter-increment: step; }
 ol .card::before { content: counter(step); display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%; background: var(--button); font-weight: 600; }
-.after { margin-top: 1.5rem; max-width: 44rem; }
+.after { margin-top: 1.75rem; }
+.after p { padding-inline: 1.5rem; }
 footer { margin-top: clamp(4rem, 9vw, 7rem); padding-block: 2rem; border-top: 1px solid var(--line); color: var(--soft); font-size: .9375rem; display: flex; flex-wrap: wrap; gap: .5rem 2rem; justify-content: space-between; }
 @media (width < 48rem) { .controls { position: static; justify-content: center; margin-top: .75rem; } } /* would cover the video */
 @media (prefers-reduced-motion: reduce) {
@@ -127,7 +127,11 @@ footer { margin-top: clamp(4rem, 9vw, 7rem); padding-block: 2rem; border-top: 1p
         </ul>
       </article>
     </div>
-    <p class="soft after">You choose the keys: <kbd>fn</kbd> alone, or with others that the same hand can reach. It works for left and right hands, and a short tour teaches you each gesture. Once you know them by heart, you can turn off what each part shows on the screen.</p>
+    <div class="three soft after">
+      <p>You choose the keys: <kbd>fn</kbd> alone, or with others that the same hand can reach.</p>
+      <p>It works for left and right hands, and a short tour teaches you each gesture.</p>
+      <p>Once you know them by heart, you can turn off what each part shows on the screen.</p>
+    </div>
   </section>
 
   <section id="install">
@@ -137,7 +141,11 @@ footer { margin-top: clamp(4rem, 9vw, 7rem); padding-block: 2rem; border-top: 1p
       <li class="card"><h3>Click Done</h3><p class="soft">macOS stops it the first time, because Twohand is not registered with Apple.</p></li>
       <li class="card"><h3>Click Open Anyway</h3><p class="soft">It is in System Settings &gt; Privacy &amp; Security, near the bottom. You do this once.</p></li>
     </ol>
-    <p class="soft after">Twohand then asks for System &amp; App Protection Override, called Accessibility before macOS 27. It needs this to move windows and read your hotkeys, and shows you each step. Screen Recording is optional, for the pictures in the switcher. Those pictures never leave your Mac. Updates install by themselves, and you can turn that off.</p>
+    <div class="three soft after">
+      <p>Twohand then asks for System &amp; App Protection Override, called Accessibility before macOS 27. It needs this to move windows and read your hotkeys, and shows you each step.</p>
+      <p>Screen Recording is optional, for the pictures in the switcher. Those pictures never leave your Mac.</p>
+      <p>Updates install by themselves, and you can turn that off.</p>
+    </div>
   </section>
 </main>
 
