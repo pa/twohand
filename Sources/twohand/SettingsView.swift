@@ -6,6 +6,9 @@ struct SettingsView: View {
     /// Opens the setup window, for another hand if one is given.
     let setUp: (Hand?) -> Void
     let tour: () -> Void
+    let allowPreviews: () -> Void
+    @State private var access = AXIsProcessTrusted()
+    @State private var recording = Previews.allowed
 
     var body: some View {
         Form {
@@ -31,14 +34,39 @@ struct SettingsView: View {
                 Text("Press a plugin's hotkey and touch the trackpad to use it. Only \(Keys.fn.text(settings.hand)) has to stay down. Let go to confirm, or press Esc to cancel. \(Hotkey.name(of: Hotkey.undoKey(settings.hand), typed: Keyboard.typed(Hotkey.undoKey(settings.hand)))) undoes the last window change.")
                     .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
             }
+            Section("Permissions") {
+                permission("Accessibility", "Needed to move windows and read your hotkeys.", access) {
+                    if !access { AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
+                    open("Privacy_Accessibility")
+                }
+                permission("Screen Recording", "Optional. Shows a picture of each window when you switch. Pictures never leave your Mac.", recording) {
+                    if recording { open("Privacy_ScreenCapture") } else { allowPreviews() }
+                }
+            }
             if Updates.controller != nil {
                 Section("Updates") { Toggle("Install updates automatically", isOn: Binding(get: { Updates.automatic }, set: { Updates.automatic = $0 })) }
             }
         }
         .formStyle(.grouped)
         .frame(width: 580, height: 720)
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
+            if access != AXIsProcessTrusted() { access.toggle() }
+            if recording != Previews.allowed { recording.toggle() }
+        }
     }
 
+    private func permission(_ name: String, _ why: String, _ on: Bool, _ change: @escaping () -> Void) -> some View {
+        LabeledContent {
+            HStack(spacing: 12) {
+                if on { Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+                Button(on ? "Change\u{2026}" : "Allow\u{2026}", action: change)
+            }
+        } label: { Text(name); Text(why) }
+    }
+
+    private func open(_ page: String) {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(page)")!)
+    }
 }
 
 private struct PluginRow: View {

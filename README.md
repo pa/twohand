@@ -1,0 +1,60 @@
+<img src="website/icon.png" width="96" alt="">
+
+# Twohand
+
+A Mac app that places windows, switches apps and opens them from the trackpad. One hand holds a key, the other uses the trackpad.
+
+![A finger on the trackpad places a window, switches apps and opens others](Artwork/demo.gif)
+
+## What it does
+
+You choose the hotkeys. These are the ones Twohand suggests for the left hand.
+
+| Hold | On the trackpad | Result |
+|---|---|---|
+| `fn` `control` | Touch a spot, slide to cover more | The window goes to that part of the screen |
+| | Swipe two fingers | Half, corner or the whole screen |
+| | Tap two fingers | Windows line up on the grid |
+| `fn` | Slide on the left half | Switch apps |
+| | Slide on the right half | Switch between windows of one app |
+| | Tap two fingers on a card | Put it side by side with the next one you pick |
+| `fn` `space` | Tap a square | Open an app from the Deck |
+| | Swipe two fingers | More pages, or plugins to the side |
+
+Let go of the keys to confirm. `Z` undoes the last window change and `Esc` cancels.
+
+## Install
+
+Twohand needs macOS 14 or later and a trackpad.
+
+1. Download the DMG from [Releases](https://github.com/pa/twohand/releases/latest) and drag Twohand onto Applications. Open it from there.
+2. macOS stops it the first time, because Twohand is not registered with Apple. Click **Done**.
+3. Open System Settings > Privacy & Security, scroll down, and click **Open Anyway**. You do this once.
+
+Twohand asks for two permissions:
+
+- **Accessibility**, to move windows and read your hotkeys.
+- **Screen Recording**, only for the window pictures in the switcher. You can leave it off. The pictures never leave your Mac.
+
+## Build it yourself
+
+You need Xcode 26 or later.
+
+```sh
+./build.sh       # makes build/Twohand.app
+swift test       # gesture tests
+swift run smoke  # moves real test windows; needs Accessibility for your terminal
+```
+
+macOS ties permissions to the signature. Without a certificate named "Twohand Signing" in your Keychain, it asks for them again after every build.
+
+| Folder | What is in it |
+|---|---|
+| `Sources/PadKit` | Gestures, window control and the overlay. `GestureMachine` has no side effects, so the tests cover it directly |
+| `Sources/twohand` | The app: settings, setup, the tour and the built-in plugins (`Features.swift`) |
+| `Sources/film` | Makes the demo video |
+| `website` | The website |
+
+Twohand reads the trackpad through MultitouchSupport, a private Apple framework. A macOS update could break it, and the app cannot be in the Mac App Store.
+
+What comes next is in [ROADMAP.md](ROADMAP.md).

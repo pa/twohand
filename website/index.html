@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Twohand: place windows and switch apps from the trackpad</title>
+<meta name="description" content="A Mac app. Hold a key with one hand, and place windows, switch apps and open them on the trackpad with the other.">
+<link rel="icon" href="icon.png">
+<link rel="preload" as="image" href="demo.jpg" fetchpriority="high">
+<style>
+:root {
+  color-scheme: dark;
+  --back: #111; --card: #1c1c1e; --line: #ffffff24; --text: #f5f5f7; --soft: #a1a1a8; --blue: #0a84ff; --button: #0071e3;
+}
+* { box-sizing: border-box; margin: 0; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body { background: var(--back); color: var(--text); font: 1.0625rem/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
+a { color: #4da3ff; }
+:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; border-radius: 8px; }
+.wide { width: min(100% - 2.5rem, 72rem); margin-inline: auto; }
+header { display: flex; align-items: center; gap: .65rem; padding-block: 1.25rem; font-weight: 600; }
+header img { width: 2.25rem; height: 2.25rem; }
+header nav { margin-left: auto; display: flex; gap: 1.5rem; font-weight: 400; }
+header nav a { color: var(--soft); text-decoration: none; }
+header nav a:hover { color: var(--text); }
+h1, h2, h3 { line-height: 1.1; letter-spacing: -.02em; text-wrap: balance; }
+h1 { font-size: clamp(2.5rem, 1.5rem + 4.4vw, 4.75rem); font-weight: 650; }
+h2 { font-size: clamp(1.75rem, 1.3rem + 1.8vw, 2.75rem); font-weight: 650; }
+h3 { font-size: 1.375rem; font-weight: 600; }
+p { text-wrap: pretty; }
+.soft { color: var(--soft); }
+.hero { padding-block: clamp(2.5rem, 7vw, 5.5rem) 3rem; display: grid; gap: 1.35rem; justify-items: center; text-align: center; }
+.hero > p { font-size: clamp(1.125rem, 1rem + .6vw, 1.4rem); max-width: 36rem; }
+.button { display: inline-block; background: var(--button); color: #fff; text-decoration: none; font-weight: 600; padding: .8rem 1.6rem; border-radius: 1rem; }
+.button:hover { background: #0077ed; }
+.hero small { font-size: .9375rem; }
+figure { position: relative; }
+video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: clamp(1rem, 2.4vw, 2rem); border: 1px solid var(--line); background: var(--back); }
+figure button { position: absolute; right: 1.1rem; bottom: 1.1rem; font: inherit; font-size: .9375rem; color: var(--text); background: #2c2c2ee6; border: 1px solid var(--line); border-radius: .8rem; padding: .4rem .95rem; cursor: pointer; }
+section { padding-block: clamp(3.5rem, 8vw, 6.5rem) 0; }
+.three { display: grid; gap: 1.25rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); margin-top: 2.25rem; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 1.75rem; padding: 1.5rem; }
+.card h3 { margin-block: 1.5rem .5rem; }
+.card ul { list-style: none; padding: 0; margin-top: 1rem; display: grid; gap: .45rem; font-size: 1rem; }
+kbd { font: inherit; font-size: .9em; background: #ffffff1a; border-radius: .4rem; padding: .08rem .42rem; white-space: nowrap; }
+
+/* A small trackpad that keeps showing the gesture. */
+.pad { position: relative; aspect-ratio: 122 / 74; border-radius: 1.25rem; background: #ffffff0f; border: 1px solid var(--line); padding: .45rem; display: grid; gap: .4rem; overflow: hidden; }
+.nine { grid-template: repeat(3, 1fr) / repeat(3, 1fr); }
+.two { grid-template-columns: 1fr 1fr; gap: .8rem; }
+.pad > span { border-radius: .85rem; background: #ffffff0d; display: grid; place-items: start center; padding-top: .5rem; font-size: .8125rem; color: var(--soft); }
+.pad > .on { background: #0a84ff38; color: var(--text); }
+.pad i { position: absolute; width: 1.4rem; height: 1.4rem; margin: -.7rem; border-radius: 50%; background: var(--blue); box-shadow: 0 0 0 .45rem #0a84ff40; animation: 3.2s ease-in-out infinite; }
+.place i { left: 17.5%; top: 20%; animation-name: place; }
+.switch i { left: 25%; top: 38%; animation-name: switch; }
+.open i { left: 50%; top: 50%; animation-name: open; }
+@keyframes place { 0%, 100% { opacity: 0; scale: 1.5; } 12%, 30% { opacity: 1; scale: 1; top: 20%; } 60%, 80% { opacity: 1; scale: 1; top: 80%; } 90% { opacity: 0; top: 80%; } }
+@keyframes switch { 0%, 100% { opacity: 0; scale: 1.5; } 12%, 25% { opacity: 1; scale: 1; top: 38%; } 65%, 80% { opacity: 1; scale: 1; top: 80%; } 90% { opacity: 0; top: 80%; } }
+@keyframes open { 0%, 40%, 100% { opacity: 0; scale: 1.5; } 10%, 25% { opacity: 1; scale: 1; left: 50%; top: 50%; } 41% { left: 83%; top: 80%; } 52%, 68% { opacity: 1; scale: 1; left: 83%; top: 80%; } 80% { opacity: 0; left: 83%; top: 80%; } }
+
+ol { list-style: none; padding: 0; counter-reset: step; }
+ol .card { counter-increment: step; }
+ol .card::before { content: counter(step); display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%; background: var(--button); font-weight: 600; }
+.after { margin-top: 1.5rem; max-width: 44rem; }
+footer { margin-top: clamp(4rem, 9vw, 7rem); padding-block: 2rem; border-top: 1px solid var(--line); color: var(--soft); font-size: .9375rem; display: flex; flex-wrap: wrap; gap: .5rem 2rem; justify-content: space-between; }
+@media (width < 48rem) { figure button { position: static; display: block; margin: .75rem auto 0; } } /* would cover the video */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .pad i { animation: none; }
+}
+</style>
+</head>
+<body>
+<header class="wide">
+  <img src="icon.png" alt="" width="36" height="36"> Twohand
+  <nav><a href="#install">Install</a> <a href="https://github.com/pa/twohand">GitHub</a></nav>
+</header>
+
+<main class="wide">
+  <div class="hero">
+    <h1>Your trackpad is your screen.</h1>
+    <p class="soft">Hold a key with one hand. Place windows, switch apps and open them with the other.</p>
+    <a class="button" href="https://github.com/pa/twohand/releases/latest">Download for Mac</a>
+    <small class="soft">Free and open source. macOS 14 or later.</small>
+  </div>
+
+  <figure>
+    <video id="demo" src="demo.mp4" poster="demo.jpg" width="1920" height="1080" autoplay muted loop playsinline aria-label="Demo without sound: a finger on the trackpad places a window, switches apps and windows, snaps a window to half the screen, and opens two apps."></video>
+    <button type="button" id="play">Pause</button>
+  </figure>
+
+  <section>
+    <h2>Three things, one trackpad</h2>
+    <div class="three">
+      <article class="card">
+        <div class="pad nine place" aria-hidden="true"><span class="on"></span><span></span><span></span><span class="on"></span><span></span><span></span><span class="on"></span><span></span><span></span><i></i></div>
+        <h3>Place windows</h3>
+        <p class="soft">Touch the part of the trackpad where the window should go. Let go of the keys and it is there.</p>
+        <ul>
+          <li>Slide to cover more squares</li>
+          <li>Swipe two fingers for halves, corners or the whole screen</li>
+          <li>Press <kbd>Z</kbd> to undo</li>
+        </ul>
+      </article>
+      <article class="card">
+        <div class="pad two switch" aria-hidden="true"><span class="on">Apps</span><span>Windows</span><i></i></div>
+        <h3>Switch apps and windows</h3>
+        <p class="soft">Slide on the left half for apps, and on the right half for the windows of one app.</p>
+        <ul>
+          <li>Each card shows a picture of the window</li>
+          <li>Tap two fingers on a card to put two windows side by side</li>
+          <li>Pictures hide while you share your screen</li>
+        </ul>
+      </article>
+      <article class="card">
+        <div class="pad nine open" aria-hidden="true"><span></span><span></span><span></span><span></span><span class="on"></span><span></span><span></span><span></span><span class="on"></span><i></i></div>
+        <h3>Open apps from the Deck</h3>
+        <p class="soft">Nine squares for the apps you choose. They never move, so your finger learns where they are.</p>
+        <ul>
+          <li>Keep holding and tap several in a row</li>
+          <li>Swipe two fingers up or down for more pages</li>
+        </ul>
+      </article>
+    </div>
+    <p class="soft after">You choose the keys: <kbd>fn</kbd> alone, or with others that the same hand can reach. It works for left and right hands, and a short tour teaches you each gesture.</p>
+  </section>
+
+  <section id="install">
+    <h2>Install</h2>
+    <ol class="three">
+      <li class="card"><h3>Drag it to Applications</h3><p class="soft">Open the DMG, drag Twohand onto Applications, then open it from there.</p></li>
+      <li class="card"><h3>Click Done</h3><p class="soft">macOS stops it the first time, because Twohand is not registered with Apple.</p></li>
+      <li class="card"><h3>Click Open Anyway</h3><p class="soft">It is in System Settings &gt; Privacy &amp; Security, near the bottom. You do this once.</p></li>
+    </ol>
+    <p class="soft after">Twohand then asks for Accessibility, which it needs to move windows and read your hotkeys. Screen Recording is optional, for the pictures in the switcher. Those pictures never leave your Mac. Updates install by themselves, and you can turn that off.</p>
+  </section>
+</main>
+
+<footer class="wide"><span>Twohand for Mac</span><a href="https://github.com/pa/twohand">Source on GitHub</a></footer>
+
+<script>
+const video = document.getElementById('demo'), button = document.getElementById('play');
+const label = () => { button.textContent = video.paused ? 'Play' : 'Pause'; };
+video.addEventListener('play', label);
+video.addEventListener('pause', label);
+button.addEventListener('click', () => video.paused ? video.play() : video.pause());
+if (matchMedia('(prefers-reduced-motion: reduce)').matches) { video.autoplay = false; video.pause(); }
+label();
+</script>
+</body>
+</html>

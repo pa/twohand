@@ -80,7 +80,8 @@ final class App: NSObject, NSApplicationDelegate {
 
     @objc private func openSettings() {
         if settingsWindow == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(setUp: { [weak self] in self?.openSetup(hand: $0) }, tour: { [weak self] in self?.openSetup(tour: true) })))
+            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(setUp: { [weak self] in self?.openSetup(hand: $0) }, tour: { [weak self] in self?.openSetup(tour: true) },
+                                                                                        allowPreviews: { [weak self] in self?.askForPreviews() })))
             w.title = "Twohand Settings"
             w.styleMask = [.titled, .closable, .miniaturizable]
             w.isReleasedWhenClosed = false
