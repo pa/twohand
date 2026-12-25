@@ -48,7 +48,7 @@ public final class Overlay: NSPanel {
     private var deck: NSView { deckStage }
     private var keys: [(face: CALayer, label: NSTextField?)] = [], deckPage: NSView?, deckDots: [CALayer] = []
     private let padClip = FlippedView() // keeps the sliding keys inside the card
-    private let fingerDot = CALayer(), sidesLabel = NSTextField(labelWithString: ""), sidesStage = FlippedView()
+    private let sidesLabel = NSTextField(labelWithString: ""), sidesStage = FlippedView()
     private lazy var sidesBox = Self.glass(around: sidesStage, radius: 16)
     private let titleLabel = NSTextField(labelWithString: ""), detailLabel = NSTextField(labelWithString: "")
     private var cards: [Card] = [], cardLayers: [CardLayer] = []
@@ -105,11 +105,7 @@ public final class Overlay: NSPanel {
         padClip.wantsLayer = true
         padClip.layer?.cornerRadius = 40; padClip.layer?.cornerCurve = .continuous; padClip.layer?.masksToBounds = true
         card.addSubview(padClip)
-        card.layer?.addSublayer(fingerDot)
         deckStage.addSubview(card)
-        fingerDot.bounds = CGRect(x: 0, y: 0, width: 14, height: 14); fingerDot.cornerRadius = 7
-        fingerDot.backgroundColor = .white; fingerDot.opacity = 0; fingerDot.zPosition = 1
-        fingerDot.shadowColor = .black; fingerDot.shadowOffset = .zero; fingerDot.shadowOpacity = 0.45; fingerDot.shadowRadius = 3
         sidesBox.frame.size = CGSize(width: 180, height: 32)
         sidesLabel.frame = CGRect(x: 0, y: 8, width: 180, height: 17)
         sidesStage.addSubview(sidesLabel)
@@ -198,16 +194,9 @@ public final class Overlay: NSPanel {
     }
 
     public func moveDot(to p: CGPoint) {
-        if deckPage != nil, !keys.isEmpty {
-            // Appear under the finger, then follow it.
-            if fingerDot.opacity == 0 { animate(0) { placeFinger(p) }; CATransaction.flush() }
-            animate(0.08) { placeFinger(p); fingerDot.opacity = 0.95 }
-        }
         guard previewing else { return }
         animate(0.08) { setDot(p) } // a short glide hides the pad's sampling steps
     }
-
-    private func placeFinger(_ p: CGPoint) { fingerDot.position = CGPoint(x: p.x * Self.padCardSize.width, y: p.y * Self.padCardSize.height) }
 
     private func setDot(_ p: CGPoint) {
         dot.position = CGPoint(x: stage.minX + p.x * stage.width, y: stage.minY + p.y * stage.height)
@@ -342,7 +331,6 @@ public final class Overlay: NSPanel {
         }
         deckPage = new
         padClip.addSubview(new)
-        animate(0.12) { fingerDot.opacity = 0 }
         showSides(sides, side, below: deck.frame.minY + Self.padCardOrigin.y + Self.padCardSize.height)
         deckDots.forEach { $0.removeFromSuperlayer() }
         deckDots = pages < 2 ? [] : (0..<pages).map { i in
@@ -402,7 +390,6 @@ public final class Overlay: NSPanel {
                 key.face.transform = on && key.label != nil ? CATransform3DMakeScale(1.02, 1.02, 1) : CATransform3DIdentity
                 key.label?.textColor = Self.labelColor(on)
             }
-            if index == nil { fingerDot.opacity = 0 }
         }
     }
 
