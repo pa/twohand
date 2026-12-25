@@ -26,6 +26,9 @@ header nav a { color: var(--soft); text-decoration: none; }
 header nav a:hover { color: var(--text); }
 h1, h2, h3 { line-height: 1.1; letter-spacing: -.02em; text-wrap: balance; }
 h1 { font-size: clamp(2.5rem, 1.5rem + 4.4vw, 4.75rem); font-weight: 650; }
+h1 span { display: inline-block; animation: word .7s both cubic-bezier(.2, .7, .2, 1); }
+h1 span:nth-child(2) { animation-delay: .12s; } h1 span:nth-child(3) { animation-delay: .24s; } h1 span:nth-child(4) { animation-delay: .36s; } h1 span:nth-child(5) { animation-delay: .48s; }
+@keyframes word { from { opacity: 0; translate: 0 .15em; color: var(--blue); } 45% { opacity: 1; color: var(--blue); } }
 h2 { font-size: clamp(1.75rem, 1.3rem + 1.8vw, 2.75rem); font-weight: 650; }
 h3 { font-size: 1.375rem; font-weight: 600; }
 p { text-wrap: pretty; }
@@ -67,7 +70,7 @@ footer { margin-top: clamp(4rem, 9vw, 7rem); padding-block: 2rem; border-top: 1p
 @media (width < 48rem) { figure button { position: static; display: block; margin: .75rem auto 0; } } /* would cover the video */
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .pad i { animation: none; }
+  .pad i, h1 span { animation: none; }
 }
 </style>
 </head>
@@ -79,7 +82,7 @@ footer { margin-top: clamp(4rem, 9vw, 7rem); padding-block: 2rem; border-top: 1p
 
 <main class="wide">
   <div class="hero">
-    <h1>Your trackpad is your screen.</h1>
+    <h1><span>Your</span> <span>trackpad</span> <span>is</span> <span>your</span> <span>screen.</span></h1>
     <p class="soft">Hold a key with one hand. Place windows, switch apps and open them with the other.</p>
     <a class="button" href="https://github.com/pa/twohand/releases/latest">Download for Mac</a>
     <small class="soft">Free and open source. macOS 14 or later.</small>

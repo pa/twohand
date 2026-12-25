@@ -275,7 +275,7 @@ final class Film: NSObject, SCStreamOutput {
         let end = CACurrentMediaTime()
         try await stream.stopCapture()
         input.markAsFinished(); await writer.finishWriting()
-        // The panel beside the screen is drawn later, from what happened when.
+        // The edit draws the keys and fingers later, from what happened when.
         let lines = log.map { l in [l.time - first!, l.keys, l.touches.map { [$0.x, 1 - $0.y] }, l.title, l.text] as [Any] }
         try JSONSerialization.data(withJSONObject: ["end": end - first!, "log": lines]).write(to: out.appendingPathComponent("log.json"))
         print("filmed \(String(format: "%.1f", end - first!)) s")
@@ -283,89 +283,226 @@ final class Film: NSObject, SCStreamOutput {
     }
 }
 
-// MARK: The panel beside the screen
+// MARK: The edit
 
-struct Panel: View {
-    static let size = CGSize(width: 1920, height: 1080), screen = CGRect(x: 56, y: 118, width: 1300, height: 845)
-    let keys: [String], fingers: [CGPoint], title: String, text: String, fade: Double
-    private let blue = Color(red: 0.04, green: 0.52, blue: 1)
-    private func key(_ name: String, _ label: String, _ symbol: String) -> some View {
-        let on = keys.contains(name)
-        return VStack(spacing: 5) { Text(symbol).font(.system(size: 26, weight: .medium)); Text(label).font(.system(size: 14)) }
-            .foregroundStyle(on ? .white : .white.opacity(0.45)).frame(width: 116, height: 92)
-            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(on ? AnyShapeStyle(blue) : AnyShapeStyle(.white.opacity(0.08))))
-            .scaleEffect(on ? 0.95 : 1)
-    }
+func ease(_ x: Double) -> Double { let x = min(1, max(0, x)); return x * x * x * (x * (6 * x - 15) + 10) }
+func mix(_ a: Double, _ b: Double, _ k: Double) -> Double { a + (b - a) * k }
+let blue = Color(red: 0.04, green: 0.52, blue: 1)
+
+/// Words arrive one after another, blue at first.
+struct Words: View {
+    let text: String, time: Double // since the first word
+    var gap = 0.13
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            Canvas { g, s in
-                var p = Path(CGRect(origin: .zero, size: s))
-                p.addPath(RoundedRectangle(cornerRadius: 28, style: .continuous).path(in: Self.screen))
-                g.fill(p, with: .color(Color(white: 0.067)), style: FillStyle(eoFill: true))
-                g.stroke(RoundedRectangle(cornerRadius: 28, style: .continuous).path(in: Self.screen), with: .color(.white.opacity(0.16)), lineWidth: 2)
-            }
-            VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(title).font(.system(size: 46, weight: .semibold)).foregroundStyle(.white)
-                    Text(text).font(.system(size: 25)).foregroundStyle(.white.opacity(0.65)).lineSpacing(5)
-                }
-                .opacity(fade).frame(width: 440, height: 340, alignment: .topLeading)
-                HStack(spacing: 14) { key("fn", "fn", "\u{1F310}\u{FE0E}"); key("control", "control", "\u{2303}"); key("shift", "shift", "\u{21E7}") }.frame(width: 440, alignment: .leading)
-                ZStack(alignment: .topLeading) {
-                    RoundedRectangle(cornerRadius: 34, style: .continuous).fill(.white.opacity(0.08))
-                    RoundedRectangle(cornerRadius: 34, style: .continuous).strokeBorder(.white.opacity(0.16), lineWidth: 2)
-                    ForEach(fingers.indices, id: \.self) { i in
-                        Circle().fill(blue.opacity(0.3)).frame(width: 62, height: 62).overlay(Circle().fill(blue).frame(width: 34, height: 34)).position(x: fingers[i].x * 440, y: fingers[i].y * 267)
-                    }
-                }
-                .frame(width: 440, height: 267).padding(.top, 36)
-            }
-            .offset(x: 1420, y: 208)
+        let words = text.split(separator: " ")
+        words.indices.reduce(Text("")) { all, i in
+            let k = ease((time - Double(i) * gap) / 0.3), white = ease((time - Double(i) * gap - 0.2) / 0.4)
+            return all + Text(words[i] + " ").foregroundColor(Color(red: mix(0.04, 1, white), green: mix(0.52, 1, white), blue: 1).opacity(k))
         }
-        .frame(width: Self.size.width, height: Self.size.height)
     }
 }
 
-@MainActor func panel() throws {
-    let j = try JSONSerialization.jsonObject(with: Data(contentsOf: out.appendingPathComponent("log.json"))) as! [String: Any]
-    let log = j["log"] as! [[Any]], end = j["end"] as! Double, begin = log[0][0] as! Double
-    let ffmpeg = Process(), pipe = Pipe()
-    ffmpeg.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    let r = Panel.screen
-    ffmpeg.arguments = ["ffmpeg", "-loglevel", "error", "-y", "-ss", "\(begin)", "-i", out.appendingPathComponent("screen.mov").path,
-                        "-f", "rawvideo", "-pix_fmt", "bgra", "-s", "1920x1080", "-r", "60", "-i", "-", "-filter_complex",
-                        "[0:v]fps=60,scale=\(Int(r.width)):\(Int(r.height)):flags=lanczos,tpad=stop_mode=clone:stop_duration=5,pad=1920:1080:\(Int(r.minX)):\(Int(r.minY)):color=0x111111[s];[s][1:v]overlay=shortest=1:format=auto,format=yuv420p[v]",
-                        "-map", "[v]", "-c:v", "libx264", "-preset", "slow", "-crf", "14", out.appendingPathComponent("master.mp4").path]
-    ffmpeg.standardInput = pipe
-    try ffmpeg.run()
-    var i = 0, last = "", frame = Data(), changed = begin
-    let space = CGColorSpace(name: CGColorSpace.sRGB)!
-    for n in 0..<Int((end - begin) * 60) {
-        let t = begin + Double(n) / 60
-        while i + 1 < log.count, (log[i + 1][0] as! Double) <= t { i += 1; if (log[i][3] as! String) != (log[i - 1][3] as! String) { changed = log[i][0] as! Double } }
-        let l = log[i], fade = n < 5 ? 1 : min(1, (t - changed) / 0.25)
-        let state = "\(l[1]) \(l[2]) \(l[3]) \(fade)"
-        if state != last {
-            last = state
-            let v = Panel(keys: l[1] as! [String], fingers: (l[2] as! [[Double]]).map { CGPoint(x: $0[0], y: $0[1]) }, title: l[3] as! String, text: l[4] as! String, fade: fade)
-            let image = ImageRenderer(content: v).cgImage!
-            var data = Data(count: 1920 * 1080 * 4)
-            data.withUnsafeMutableBytes {
-                let c = CGContext(data: $0.baseAddress, width: 1920, height: 1080, bitsPerComponent: 8, bytesPerRow: 1920 * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
-                c.draw(image, in: CGRect(x: 0, y: 0, width: 1920, height: 1080))
-            }
-            frame = data
-        }
-        try pipe.fileHandleForWriting.write(contentsOf: frame)
+struct Finger { var at: CGPoint, trail: [CGPoint], landed: Double, alpha: Double }
+
+/// Everything beside the filmed screen, in the coordinates of the wide shot.
+struct Column: View {
+    static let origin = CGPoint(x: 1420, y: 208), pad = CGSize(width: 440, height: 267), padTop: CGFloat = 468
+    let keys: [Double], fingers: [Finger], title: String, text: String, time: Double // since the caption changed
+    private func key(_ on: Double, _ label: String, _ symbol: String) -> some View {
+        VStack(spacing: 5) { Text(symbol).font(.system(size: 26, weight: .medium)); Text(label).font(.system(size: 14)) }
+            .foregroundStyle(.white.opacity(mix(0.45, 1, on))).frame(width: 116, height: 92)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.white.opacity(0.08)))
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(blue.opacity(on)))
+            .scaleEffect(1 - 0.05 * on)
     }
-    try pipe.fileHandleForWriting.close()
-    ffmpeg.waitUntilExit()
-    print("made master.mp4")
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            VStack(alignment: .leading, spacing: 14) {
+                Words(text: title, time: time).font(.system(size: 46, weight: .semibold))
+                Text(text).font(.system(size: 25)).foregroundStyle(.white.opacity(0.65 * ease((time - 0.35) / 0.4))).lineSpacing(5)
+            }.frame(width: 440, alignment: .topLeading)
+            HStack(spacing: 14) { key(keys[0], "fn", "\u{1F310}\u{FE0E}"); key(keys[1], "control", "\u{2303}"); key(keys[2], "shift", "\u{21E7}") }.offset(y: 340)
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 34, style: .continuous).fill(.white.opacity(0.08))
+                RoundedRectangle(cornerRadius: 34, style: .continuous).strokeBorder(.white.opacity(0.16), lineWidth: 2)
+                ForEach(fingers.indices, id: \.self) { i in
+                    let f = fingers[i], r = f.landed / 0.5
+                    ForEach(f.trail.indices, id: \.self) { n in
+                        let k = Double(n + 1) / Double(f.trail.count)
+                        Circle().fill(blue.opacity(0.10 * k)).frame(width: 34 * k, height: 34 * k).position(x: f.trail[n].x * 440, y: f.trail[n].y * 267)
+                    }
+                    if r < 1 { Circle().strokeBorder(blue.opacity(0.7 * (1 - r)), lineWidth: 3).frame(width: 34 + 80 * ease(r), height: 34 + 80 * ease(r)).position(x: f.at.x * 440, y: f.at.y * 267) }
+                    Circle().fill(RadialGradient(colors: [blue.opacity(0.55), blue.opacity(0)], center: .center, startRadius: 8, endRadius: 56)).frame(width: 112, height: 112)
+                        .overlay(Circle().fill(blue).frame(width: 34, height: 34)).opacity(f.alpha).position(x: f.at.x * 440, y: f.at.y * 267)
+                }
+            }
+            .frame(width: Self.pad.width, height: Self.pad.height).offset(y: Self.padTop)
+        }
+        .frame(width: 440, height: 740, alignment: .topLeading)
+    }
+}
+
+struct Shot { var x, y, zoom: Double } // what the camera looks at, in the wide shot
+
+@MainActor final class Edit {
+    let size = CGSize(width: 1920, height: 1080), screen = CGRect(x: 56, y: 118, width: 1300, height: 845)
+    let log: [(time: Double, keys: [String], fingers: [CGPoint], title: String, text: String)]
+    let intro = 4.6, outro = 3.4, from: Double, to: Double
+    var moves: [(at: Double, takes: Double, shot: Shot)]
+    let icon = NSImage(contentsOfFile: "Artwork/AppIcon.icns")!
+    var length: Double { intro + (to - from) + outro }
+
+    init() throws {
+        let j = try JSONSerialization.jsonObject(with: Data(contentsOf: out.appendingPathComponent("log.json"))) as! [String: Any]
+        let log = (j["log"] as! [[Any]]).map { l in (time: l[0] as! Double, keys: l[1] as! [String], fingers: (l[2] as! [[Double]]).map { CGPoint(x: $0[0], y: $0[1]) }, title: l[3] as! String, text: l[4] as! String) }
+        self.log = log
+        func said(_ t: String) -> Double { log.first { $0.title == t }!.time }
+        let from = said("Touch to place") - 0.1, intro = intro
+        self.from = from; to = said("Twohand") - 0.15
+        let wide = Shot(x: 960, y: 540, zoom: 1)
+        moves = [(0, 0, Shot(x: 1330, y: 594, zoom: 3)), (1.75, 0.85, Shot(x: 1440, y: 809, zoom: 2.1)), (3.75, 1.1, wide)]
+        // Frame the action and the trackpad together, then step back for the result.
+        for (title, shot) in [("Slide to switch apps", Shot(x: 1080, y: 600, zoom: 1.2)), ("Slide to switch windows", Shot(x: 1080, y: 600, zoom: 1.2)),
+                              ("Swipe to snap", Shot(x: 1080, y: 610, zoom: 1.2)), ("Tap to open", Shot(x: 1080, y: 600, zoom: 1.2))] {
+            let hold = log.first { $0.title == title && !$0.keys.isEmpty }!.time, release = log.first { $0.title == title && $0.time > hold && $0.keys.isEmpty }!.time
+            moves += [(hold - from + intro - 0.45, 0.9, shot), (release - from + intro - 0.1, 0.9, wide)]
+        }
+        moves.append((intro + to - from, 1.1, Shot(x: 1640, y: 809, zoom: 3.4)))
+    }
+
+    func camera(_ t: Double) -> Shot {
+        var s = moves[0].shot
+        for m in moves.dropFirst() where t > m.at {
+            let k = ease((t - m.at) / m.takes)
+            s = Shot(x: mix(s.x, m.shot.x, k), y: mix(s.y, m.shot.y, k), zoom: exp(mix(log2e(s.zoom), log2e(m.shot.zoom), k)))
+        }
+        return s
+    }
+    private func log2e(_ x: Double) -> Double { Foundation.log(x) }
+
+    /// The time in the recording that belongs to a time in the film.
+    func filmed(_ t: Double) -> Double { min(to, max(from, from + t - intro)) }
+
+    func column(_ t: Double) -> Column {
+        if t < intro { // not filmed: the key, then the finger
+            var fingers: [Finger] = []
+            if t > 2.6 {
+                func at(_ t: Double) -> CGPoint { let k = ease((t - 2.85) / 0.75); return CGPoint(x: mix(0.3, 0.7, k), y: mix(0.68, 0.34, k)) }
+                fingers = [Finger(at: at(t), trail: (0..<16).map { at(max(2.6, t - 0.32 + Double($0) * 0.02)) }, landed: t - 2.6, alpha: ease((t - 2.6) / 0.15) * (1 - ease((t - 3.75) / 0.25)))]
+            }
+            return Column(keys: [ease((t - 0.75) / 0.15) * (1 - ease((t - 3.75) / 0.2)), 0, 0], fingers: fingers, title: "", text: "", time: 0)
+        }
+        let r = filmed(t), i = log.lastIndex { $0.time <= r } ?? 0, l = log[i]
+        func level(_ k: String) -> Double {
+            let on = l.keys.contains(k), change = log[...i].last { $0.keys.contains(k) != on }?.time
+            let since = change.map { c in r - (log.first { $0.time > c && $0.keys.contains(k) == on }?.time ?? r) } ?? 1
+            return on ? ease(since / 0.14) : 1 - ease(since / 0.14)
+        }
+        var fingers: [Finger] = []
+        if let n = log[...i].lastIndex(where: { !$0.fingers.isEmpty }) { // also for a moment after the finger lifts
+            let gone = n == i ? 0 : r - log[n + 1].time
+            if gone < 0.16 {
+                let begin = (log[..<n].lastIndex { $0.fingers.count != log[n].fingers.count }.map { $0 + 1 }) ?? 0
+                fingers = log[n].fingers.indices.map { f in
+                    let trail = (0..<16).compactMap { k in log[begin...n].last { $0.time <= r - 0.32 + Double(k) * 0.02 }?.fingers[f] }
+                    return Finger(at: log[n].fingers[f], trail: gone > 0 ? [] : trail, landed: r - log[begin].time, alpha: 1 - gone / 0.16)
+                }
+            }
+        }
+        let said = log[...i].last { $0.title != l.title }.map { b in log.first { $0.time > b.time && $0.title == l.title }!.time } ?? 0
+        return Column(keys: [level("fn"), level("control"), level("shift")], fingers: fingers, title: l.title, text: l.text, time: max(r - said, 0))
+    }
+
+    private func draw(_ v: some View, in c: CGContext) { ImageRenderer(content: v).render { _, d in d(c) } }
+
+    /// Draws one moment. The context has its origin at the top left.
+    func frame(_ t: Double, _ picture: CGImage, in c: CGContext) {
+        let cam = camera(t), end = t - intro - (to - from)
+        c.setFillColor(CGColor(srgbRed: 0.067, green: 0.067, blue: 0.067, alpha: 1)); c.fill(CGRect(origin: .zero, size: size))
+        c.saveGState()
+        c.translateBy(x: size.width / 2, y: size.height / 2); c.scaleBy(x: cam.zoom, y: cam.zoom); c.translateBy(x: -cam.x, y: -cam.y)
+        c.setAlpha(1 - ease((end - 0.45) / 0.5))
+        c.beginTransparencyLayer(auxiliaryInfo: nil)
+        let shown = ease((t - 3.7) / 0.8)
+        if shown > 0 {
+            c.saveGState(); c.setAlpha(shown)
+            c.addPath(RoundedRectangle(cornerRadius: 28, style: .continuous).path(in: screen).cgPath); c.clip()
+            c.translateBy(x: 0, y: screen.maxY); c.scaleBy(x: 1, y: -1); c.interpolationQuality = .high
+            c.draw(picture, in: CGRect(x: screen.minX, y: 0, width: screen.width, height: screen.height))
+            c.restoreGState()
+        }
+        c.saveGState(); c.translateBy(x: Column.origin.x, y: Column.origin.y + 740); c.scaleBy(x: 1, y: -1)
+        draw(column(t), in: c)
+        c.restoreGState()
+        c.endTransparencyLayer()
+        c.restoreGState()
+
+        c.saveGState(); c.translateBy(x: 0, y: size.height); c.scaleBy(x: 1, y: -1)
+        for (text, a, b) in [("One hand holds a key.", 0.25, 1.75), ("The other uses the trackpad.", 2.15, 3.6)] where t > a && t < b + 0.4 {
+            draw(Words(text: text, time: t - a, gap: 0.17).font(.system(size: 94, weight: .semibold)).tracking(-2).frame(width: 700, alignment: .leading)
+                .opacity(1 - ease((t - b) / 0.35)).frame(width: 1920, height: 1080, alignment: .leading).padding(.leading, 150).frame(width: 1920, alignment: .leading), in: c)
+        }
+        if end > 0.6 {
+            let k = ease((end - 0.6) / 0.7), out = 1 - ease((end - outro + 0.4) / 0.4) // ends dark, as it begins
+            draw(VStack(spacing: 26) {
+                Image(nsImage: icon).resizable().frame(width: 300, height: 300).scaleEffect(1.5 - 0.5 * k)
+                Words(text: "Twohand", time: end - 1).font(.system(size: 104, weight: .semibold)).tracking(-2)
+                Text("Free for Mac").font(.system(size: 34)).foregroundStyle(.white.opacity(0.65 * ease((end - 1.3) / 0.4)))
+            }.opacity(k * out).frame(width: 1920, height: 1080), in: c)
+        }
+        c.restoreGState()
+    }
+
+    /// Renders part `part` of `parts`, so that several processes can share the work.
+    func render(_ part: Int, _ parts: Int) throws {
+        let frames = Int(length * 60), first = frames * part / parts, last = frames * (part + 1) / parts
+        let asset = AVURLAsset(url: out.appendingPathComponent("even.mov"))
+        let reader = try AVAssetReader(asset: asset)
+        let track = asset.tracks(withMediaType: .video)[0]
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        reader.timeRange = CMTimeRange(start: CMTime(seconds: filmed(Double(first) / 60), preferredTimescale: 600), duration: .positiveInfinity)
+        reader.add(output); reader.startReading()
+        let ci = CIContext(), space = CGColorSpace(name: CGColorSpace.sRGB)!
+        var picture: CGImage!, next = output.copyNextSampleBuffer()
+        func context() -> CGContext {
+            let c = CGContext(data: nil, width: 1920, height: 1080, bitsPerComponent: 8, bytesPerRow: 1920 * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
+            c.translateBy(x: 0, y: 1080); c.scaleBy(x: 1, y: -1)
+            return c
+        }
+        let one = context(), sum = context(); sum.concatenate(sum.ctm.inverted())
+        let ffmpeg = Process(), pipe = Pipe()
+        ffmpeg.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        ffmpeg.arguments = ["ffmpeg", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", "1920x1080", "-r", "60", "-i", "-", "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-c:v", "libx264", "-preset", "fast", "-crf", "12", out.appendingPathComponent("part\(part).mp4").path]
+        ffmpeg.standardInput = pipe
+        try ffmpeg.run()
+        for n in first..<last {
+            try autoreleasepool {
+                let t = Double(n) / 60, r = filmed(t)
+                while let b = next, picture == nil || b.presentationTimeStamp.seconds <= r + 0.001 {
+                    let image = CIImage(cvPixelBuffer: CMSampleBufferGetImageBuffer(b)!)
+                    picture = ci.createCGImage(image, from: image.extent); next = output.copyNextSampleBuffer()
+                }
+                // Blur what the camera sweeps past, like a real one with its shutter open for half a frame.
+                let a = camera(t), b = camera(t + 1 / 120), sweep = max(abs(a.x - b.x) * a.zoom, abs(a.y - b.y) * a.zoom, abs(b.zoom / a.zoom - 1) * 960)
+                let samples = min(20, max(1, Int(sweep) + 1))
+                for i in 0..<samples {
+                    frame(t + Double(i) / Double(samples) / 120, picture, in: one)
+                    sum.setAlpha(1 / Double(i + 1)); sum.draw(one.makeImage()!, in: CGRect(x: 0, y: 0, width: 1920, height: 1080))
+                }
+                try pipe.fileHandleForWriting.write(contentsOf: Data(bytes: sum.data!, count: 1920 * 1080 * 4))
+            }
+        }
+        try pipe.fileHandleForWriting.close(); ffmpeg.waitUntilExit()
+        print("part \(part) done")
+    }
 }
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-if CommandLine.arguments.contains("--panel") { try MainActor.assumeIsolated { try panel() }; exit(0) }
+if let i = CommandLine.arguments.firstIndex(of: "--edit") {
+    try MainActor.assumeIsolated { try Edit().render(Int(CommandLine.arguments[i + 1])!, Int(CommandLine.arguments[i + 2])!) }
+    exit(0)
+}
 let film = Film()
 func attempt(_ work: () async throws -> Void) async { do { try await work() } catch { print("failed: \(error)"); exit(1) } }
 Task {

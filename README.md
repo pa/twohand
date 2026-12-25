@@ -1,4 +1,4 @@
-<img src="website/icon.png" width="96" alt="">
+<img src="docs/icon.png" width="96" alt="">
 
 # Twohand
 
@@ -53,8 +53,12 @@ macOS ties permissions to the signature. Without a certificate named "Twohand Si
 | `Sources/PadKit` | Gestures, window control and the overlay. `GestureMachine` has no side effects, so the tests cover it directly |
 | `Sources/twohand` | The app: settings, setup, the tour and the built-in plugins (`Features.swift`) |
 | `Sources/film` | Makes the demo video |
-| `website` | The website |
+| `docs` | The website |
 
 Twohand reads the trackpad through MultitouchSupport, a private Apple framework. A macOS update could break it, and the app cannot be in the Mac App Store.
 
 What comes next is in [ROADMAP.md](ROADMAP.md).
+
+## License
+
+[MIT](LICENSE)
