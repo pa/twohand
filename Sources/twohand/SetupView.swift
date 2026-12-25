@@ -82,7 +82,7 @@ struct SetupView: View {
 
     private var title: String {
         switch setup.step {
-        case .access: "Welcome to Padsnap"
+        case .access: "Welcome to Twohand"
         case .hand: "Which hand is on the trackpad?"
         case .hotkeys: "Choose your hotkeys"
         case .practice: "Try it"

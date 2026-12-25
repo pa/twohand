@@ -49,11 +49,11 @@ public struct Hotkey: Hashable, Sendable {
     public func problem(_ hand: Hand) -> String? {
         if !modifiers.contains(.fn) { return "Hotkeys start with \(Keys.fn.text(hand)). Hold it, and add another key if you like." }
         guard let key else { return nil }
-        if key == Self.undoKey(hand) { return "Padsnap uses this key for Undo." }
+        if key == Self.undoKey(hand) { return "Twohand uses this key for Undo." }
         return Self.reach(hand).contains(key) ? nil : "This key is hard to hold with your \(hand.rawValue) hand while the other one is on the trackpad."
     }
 
-    /// What macOS does with these keys. Padsnap would take them over.
+    /// What macOS does with these keys. Twohand would take them over.
     public func macOSUse(_ hand: Hand) -> String? {
         guard hand == .left, modifiers == .fn, let key else { return nil }
         return [0: "show the Dock", 8: "open Control Center", 2: "start Dictation", 14: "open the emoji picker", 3: "make a window full screen", 12: "start a Quick Note"][key]

@@ -2,7 +2,7 @@ import AppKit
 import PadKit
 import SwiftUI
 
-/// A plugin that comes with Padsnap. Everything Settings, Setup and the deck need to know about it is here;
+/// A plugin that comes with Twohand. Everything Settings, Setup and the deck need to know about it is here;
 /// `App.begin` shows it and `GestureMachine` reads its gestures.
 struct Feature: Identifiable {
     let id, name, symbol, help: String

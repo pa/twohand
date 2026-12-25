@@ -135,7 +135,7 @@ struct HotkeyField: View {
             if let other {
                 guard agreed("\(text(keys)) already opens \(other.name)", "Do you want it to open \(feature.name) instead?", "Change") else { return }
             } else if let use = keys.macOSUse(hand) {
-                guard agreed("Use \(text(keys)) for \(feature.name)?", "macOS uses these keys to \(use). That will stop working while Padsnap is on.", "Use It") else { return }
+                guard agreed("Use \(text(keys)) for \(feature.name)?", "macOS uses these keys to \(use). That will stop working while Twohand is on.", "Use It") else { return }
             }
             var all = hotkeys.filter { $0.value != keys }
             all[feature.id] = keys

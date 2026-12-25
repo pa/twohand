@@ -4,12 +4,12 @@ import Sparkle
 import SwiftUI
 import os
 
-private let log = Logger(subsystem: "local.padsnap", category: "app")
+private let log = Logger(subsystem: "io.github.pa.twohand", category: "app")
 
 final class App: NSObject, NSApplicationDelegate {
     private let overlay = Overlay()
     private let settings = Settings.shared
-    private let ax = DispatchQueue(label: "padsnap.ax", qos: .userInteractive)
+    private let ax = DispatchQueue(label: "twohand.ax", qos: .userInteractive)
     private var statusItem: NSStatusItem!
     private var toggle: NSMenuItem!
     private var settingsWindow: NSWindow?, setupWindow: NSWindow?
@@ -47,7 +47,7 @@ final class App: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ note: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "rectangle.split.3x3", accessibilityDescription: "Padsnap")
+        statusItem.button?.image = NSImage(systemSymbolName: "rectangle.split.3x3", accessibilityDescription: "Twohand")
         let menu = NSMenu()
         toggle = menu.addItem(withTitle: "Enabled", action: #selector(toggleEnabled), keyEquivalent: "")
         toggle.target = self; toggle.state = .on
@@ -56,7 +56,7 @@ final class App: NSObject, NSApplicationDelegate {
             menu.addItem(withTitle: "Check for Updates\u{2026}", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)), keyEquivalent: "").target = updater
         }
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Padsnap", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit Twohand", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
 
         settings.changed = { [weak self] in
@@ -81,7 +81,7 @@ final class App: NSObject, NSApplicationDelegate {
     @objc private func openSettings() {
         if settingsWindow == nil {
             let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView { [weak self] in self?.openSetup(hand: $0) }))
-            w.title = "Padsnap Settings"
+            w.title = "Twohand Settings"
             w.styleMask = [.titled, .closable, .miniaturizable]
             w.isReleasedWhenClosed = false
             w.center()
@@ -102,7 +102,7 @@ final class App: NSObject, NSApplicationDelegate {
         }
         if setupWindow == nil {
             let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: true)
-            w.title = "Set Up Padsnap"
+            w.title = "Set Up Twohand"
             w.titlebarAppearsTransparent = true; w.titleVisibility = .hidden
             w.isReleasedWhenClosed = false
             setupWindow = w
@@ -114,7 +114,7 @@ final class App: NSObject, NSApplicationDelegate {
         setupWindow?.makeKeyAndOrderFront(nil)
     }
 
-    /// Opening Padsnap again while it runs is the way in when the menu bar is full.
+    /// Opening Twohand again while it runs is the way in when the menu bar is full.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if settings.isSetUp { openSettings() } else if setupWindow?.isVisible != true { openSetup() }
         return false
@@ -134,7 +134,7 @@ final class App: NSObject, NSApplicationDelegate {
         }
         guard Input.shared.start() else {
             let alert = NSAlert()
-            alert.messageText = "Padsnap could not read the trackpad"
+            alert.messageText = "Twohand could not read the trackpad"
             alert.runModal()
             NSApp.terminate(nil)
             return
