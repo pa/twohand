@@ -26,9 +26,13 @@ final class Setup: ObservableObject {
         hotkeys = [:]
     }
 
+    func useSuggestions() { for f in Feature.all { hotkeys[f.id] = suggestion(f.id) } }
+
     func save() { settings.use(hand, hotkeys) }
 
+    /// The tour has nothing to teach without hotkeys, so they come first.
     func startTour() {
+        if hotkeys.isEmpty { step = .hotkeys; return }
         step = .practice
         tour.start(hotkeys, hasApps: (0..<Deck.size).contains { settings.deckApps[$0] != nil })
     }
@@ -68,6 +72,8 @@ struct SetupView: View {
                 Spacer()
                 if setup.step == .practice && tour.lesson != nil {
                     Button("Skip Tour", action: done)
+                } else if setup.step == .hotkeys && setup.hotkeys.isEmpty {
+                    Button("Use Suggested", action: setup.useSuggestions).keyboardShortcut(.defaultAction)
                 } else {
                     Button(setup.step == .practice ? "Done" : "Continue") { setup.step == .practice ? done() : go(1) }
                         .keyboardShortcut(.defaultAction).disabled(setup.step == .access && !setup.allowed)
