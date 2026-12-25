@@ -8,6 +8,7 @@ struct SettingsView: View {
     let tour: () -> Void
     let allowPreviews: () -> Void
     @State private var access = Access.allowed
+    @State private var checked = Updates.lastCheck
     @State private var recording = Previews.allowed
 
     var body: some View {
@@ -49,7 +50,15 @@ struct SettingsView: View {
                 }
             }
             if Updates.controller != nil {
-                Section("Updates") { Toggle("Install updates automatically", isOn: Binding(get: { Updates.automatic }, set: { Updates.automatic = $0 })) }
+                Section("Updates") {
+                    LabeledContent {
+                        Button("Check for Updates\u{2026}", action: Updates.check)
+                    } label: {
+                        Text("Twohand \(Updates.version)")
+                        Text(checked.map { "Last checked \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "Not checked yet")
+                    }
+                    Toggle("Install updates automatically", isOn: Binding(get: { Updates.automatic }, set: { Updates.automatic = $0 }))
+                }
             }
         }
         .formStyle(.grouped)
@@ -57,6 +66,7 @@ struct SettingsView: View {
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             if access != Access.allowed { access.toggle() }
             if recording != Previews.allowed { recording.toggle() }
+            if checked != Updates.lastCheck { checked = Updates.lastCheck }
         }
     }
 
