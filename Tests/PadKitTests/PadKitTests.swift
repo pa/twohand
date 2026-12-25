@@ -347,28 +347,6 @@ final class PadKitTests: XCTestCase {
         XCTAssertEqual(m.keys([]), [.hide])
     }
 
-    // MARK: Controls
-
-    func testControls() {
-        var m = machine(); m.hotkeys[Hotkey(.fn, key: 0)] = .controls
-        _ = m.keys(.fn); XCTAssertEqual(m.keyDown(0), [.ready(continuing: true)])
-        func total(_ e: [Effect], _ c: Control) -> Double { e.reduce(0) { if case .adjust(c, let d) = $1 { return $0 + d }; return $0 } }
-        XCTAssertEqual(m.touches([t(0.8, 0.3)], at: 0), [.begin(.controls)])
-        XCTAssertEqual(m.touches([t(0.8, 0.31)], at: 0.1), []) // settling
-        var all: [Effect] = []
-        for i in 0...30 { all += m.touches([t(0.8 - Double(i) * 0.02, 0.3 + Double(i) / 74)], at: 0.2) } // drifts to the other half
-        XCTAssertEqual(total(all, .volume), 0.5, accuracy: 0.04); XCTAssertEqual(total(all, .brightness), 0)
-        _ = m.touches([], at: 1)
-        _ = m.touches([t(0.2, 0.8, 2)], at: 2)
-        XCTAssertEqual(total(m.touches([t(0.2, 0.8 - 30 / 74, 2)], at: 2.1), .brightness), -0.5, accuracy: 1e-9)
-        _ = m.touches([], at: 3)
-        _ = m.touches([t(0.4, 0.5, 3)], at: 4); _ = m.touches([t(0.4, 0.5, 3), t(0.6, 0.5, 4)], at: 4.02)
-        XCTAssertEqual(m.touches([], at: 4.1), [.mute])
-        XCTAssertEqual(m.keys([]), [.hide]) // already changed, nothing to confirm
-        _ = m.keys(.fn); _ = m.keyDown(0); _ = m.touches([t(0.2, 0.8, 2)], at: 5)
-        XCTAssertEqual(m.cancel(reverting: true), [.revert, .hide])
-    }
-
     func testTidy() {
         let s = CGRect(x: 0, y: 38, width: 1710, height: 1074)
         func r(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> CGRect { CGRect(x: x, y: y, width: w, height: h) }
@@ -458,12 +436,12 @@ final class PadKitTests: XCTestCase {
 
     func testShowsBeforeAnyTouch() {
         var m = GestureMachine(); m.grid = 3
-        m.hotkeys = [Hotkey(.fn): .switcher, Hotkey([.fn, .shift]): .launcher, Hotkey([.fn, .control]): .windows, Hotkey(.fn, key: 1): .controls]
+        m.hotkeys = [Hotkey(.fn): .switcher, Hotkey([.fn, .shift]): .launcher, Hotkey([.fn, .control]): .windows, Hotkey(.fn, key: 1): .cards("tabs")]
         XCTAssertEqual(m.keys(.fn), [.ready(continuing: false)])
         XCTAssertNil(m.revealDelay) // Fn also begins the others, so it waits for a touch
         XCTAssertEqual(m.keyDown(1), [.ready(continuing: true)]) // S before the cards came
         XCTAssertEqual(m.revealDelay, 0)
-        XCTAssertEqual(m.reveal(), [.begin(.controls)])
+        XCTAssertEqual(m.reveal(), [.begin(.cards("tabs"))])
         XCTAssertEqual(m.reveal(), []) // once
         XCTAssertEqual(m.keys([]), [.hide])
 
@@ -497,7 +475,7 @@ final class PadKitTests: XCTestCase {
 
     func testLateKeysTakeOver() {
         var m = GestureMachine(); m.grid = 3
-        m.hotkeys = [Hotkey(.fn): .switcher, Hotkey([.fn, .control]): .windows, Hotkey(.fn, key: 1): .controls]
+        m.hotkeys = [Hotkey(.fn): .switcher, Hotkey([.fn, .control]): .windows, Hotkey(.fn, key: 1): .cards("tabs")]
         _ = m.keys(.fn)
         XCTAssertEqual(m.touches([t(0.2, 0.9)], at: 0), [.begin(.switcher), .openList(.apps)]) // the finger was quicker than the second key
         XCTAssertEqual(m.keys([.fn, .control]), [.close, .ready(continuing: true)]) // no app is chosen
@@ -506,7 +484,7 @@ final class PadKitTests: XCTestCase {
         _ = m.touches([], at: 0.2)
         _ = m.keys(.fn); _ = m.touches([t(0.2, 0.9)], at: 1)
         XCTAssertEqual(m.keyDown(1), [.close, .ready(continuing: true)])
-        XCTAssertEqual(m.touches([t(0.2, 0.9)], at: 1.1), [.begin(.controls)])
+        XCTAssertEqual(m.touches([t(0.2, 0.9)], at: 1.1), [.begin(.cards("tabs"))])
     }
 
     func testTheMiddleBelongsToNeitherHalf() {

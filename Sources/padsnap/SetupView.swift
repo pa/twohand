@@ -19,7 +19,7 @@ final class Setup: ObservableObject {
     init() { hand = settings.hand; hotkeys = settings.hotkeys }
 
     func suggestion(_ id: String) -> Hotkey? {
-        suggested[id] ?? Settings.suggestion(id, hand)
+        suggested[id] ?? Feature.all.first { $0.id == id }?.suggestion(for: hand)
     }
 
     /// The old hotkeys come back as suggestions in the same place for the other hand.
@@ -138,7 +138,7 @@ struct SetupView: View {
             Keyboard(hand: setup.hand).scaleEffect(0.82).frame(height: 190).padding(.top, 18)
             ScrollView {
                 VStack(spacing: 0) {
-                    ForEach(settings.features) { f in
+                    ForEach(Feature.all) { f in
                         HStack {
                             Image(nsImage: f.icon ?? NSImage()).renderingMode(.template).resizable().scaledToFit().frame(width: 22, height: 22).accessibilityHidden(true)
                             Text(f.name)
@@ -146,7 +146,7 @@ struct SetupView: View {
                             HotkeyField(feature: f, hand: setup.hand, hotkeys: $setup.hotkeys, suggestion: setup.suggestion(f.id), scope: "setup:")
                         }
                         .padding(.vertical, 7)
-                        if f.id != settings.features.last?.id { Divider() }
+                        if f.id != Feature.all.last?.id { Divider() }
                     }
                 }
             }

@@ -15,85 +15,41 @@ struct SettingsView: View {
                 LabeledContent("Hotkeys and practice") { Button("Set Up Again\u{2026}") { setUp(nil) } }
             }
             Section {
-                ForEach(Feature.builtIn) { f in
-                    PluginRow(feature: f, detail: Self.help[f.id] ?? "")
-                    Group { options(f.id) }
+                ForEach(Feature.all) { f in
+                    PluginRow(feature: f)
+                    f.options()
                         .padding(.leading, PluginRow.indent) // under the plugin's name
                         .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + PluginRow.indent }
                 }
-            } header: { Text("Built-in") } footer: {
+            } header: { Text("Plugins") } footer: {
                 Text("Press a plugin's hotkey and touch the trackpad to use it. Only \(Keys.fn.text(settings.hand)) has to stay down. Let go to confirm, or press Esc to cancel. \(Hotkey.name(of: Hotkey.undoKey(settings.hand), typed: Keyboard.typed(Hotkey.undoKey(settings.hand)))) undoes the last window change.")
                     .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
             }
             if Updates.controller != nil {
                 Section("Updates") { Toggle("Install updates automatically", isOn: Binding(get: { Updates.automatic }, set: { Updates.automatic = $0 })) }
             }
-            Section("Custom") {
-                if settings.custom.isEmpty { Text("Plugins you add appear here.").foregroundStyle(.secondary) }
-                ForEach(settings.custom) { f in
-                    PluginRow(feature: f, detail: settings.sources[f.id].map { s in s.commit.map { "\(s.url) at \($0.prefix(7))" } ?? "Linked to \(s.url)" } ?? "")
-                }
-                HStack {
-                    Spacer()
-                    Button("Add from Folder\u{2026}") { PluginActions.addFromFolder() }
-                    Button("Add from Git\u{2026}") { PluginActions.addFromGit() }
-                }
-            }
         }
         .formStyle(.grouped)
         .frame(width: 580, height: 720)
     }
 
-    @ViewBuilder private func options(_ id: String) -> some View {
-        switch id {
-        case "windows":
-            Picker("Grid", selection: $settings.grid) { ForEach(2...4, id: \.self) { Text("\($0) x \($0)") } }
-            Picker("Padding", selection: $settings.padding) { ForEach([0, 4, 8, 12, 16, 24], id: \.self) { Text($0 == 0 ? "None" : "\($0) px") } }
-        case "switcher":
-            Toggle("Show window previews", isOn: $settings.previews)
-            Toggle(isOn: $settings.hidesPreviews) {
-                Text("Hide previews while sharing the screen")
-                Text("Cards show app icons instead while an app shares or records your screen.")
-            }.disabled(!settings.previews)
-        case "launcher":
-            VStack(spacing: 10) {
-                DeckEditor()
-                Text("Click a square to choose an app. Drag a square to move it.").font(.callout).foregroundStyle(.secondary)
-            }
-        default: EmptyView()
-        }
-    }
-
-    private static let help = [
-        "windows": "Touch a spot to place the window. Swipe two fingers for halves, corners or the whole screen. Tap with two to tidy.",
-        "switcher": "Slide on the left half for apps, on the right half for windows. The middle does nothing.",
-        "controls": "Slide on the left half for brightness, on the right half for volume. Tap with two fingers to mute.",
-        "launcher": "Your apps and plugins, always in the same place. Touch one and let go of the keys, or tap several in a row. Swipe two fingers up or down for more pages, sideways for plugins.",
-    ]
 }
 
 private struct PluginRow: View {
     static let icon: CGFloat = 30, spacing: CGFloat = 10, indent = icon + spacing
-    let feature: Feature, detail: String
+    let feature: Feature
     @ObservedObject private var settings = Settings.shared
 
     var body: some View {
         HStack(spacing: Self.spacing) {
-            Image(systemName: NSImage(systemSymbolName: feature.symbol, accessibilityDescription: nil) == nil ? "puzzlepiece.extension" : feature.symbol)
+            Image(systemName: feature.symbol)
                 .font(.title2).frame(width: Self.icon).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(feature.name)
-                Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(feature.plugin == nil ? nil : 2).truncationMode(.middle).fixedSize(horizontal: false, vertical: true)
+                Text(feature.help).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
-            if feature.plugin != nil {
-                Menu {
-                    if settings.sources[feature.id]?.commit != nil { Button("Check for Update\u{2026}") { PluginActions.update(feature.id) } }
-                    Button("Remove\u{2026}") { PluginActions.remove(feature) }
-                } label: { Image(systemName: "ellipsis.circle") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("More for \(feature.name)")
-            }
-            HotkeyField(feature: feature, hand: settings.hand, hotkeys: $settings.hotkeys, suggestion: Settings.suggestion(feature.id, settings.hand))
+            HotkeyField(feature: feature, hand: settings.hand, hotkeys: $settings.hotkeys, suggestion: feature.suggestion(for: settings.hand))
         }
     }
 }
@@ -175,7 +131,7 @@ struct HotkeyField: View {
                 alert.runModal()
                 return
             }
-            let other = settings.features.first { $0.id != feature.id && hotkeys[$0.id] == keys }
+            let other = Feature.all.first { $0.id != feature.id && hotkeys[$0.id] == keys }
             if let other {
                 guard agreed("\(text(keys)) already opens \(other.name)", "Do you want it to open \(feature.name) instead?", "Change") else { return }
             } else if let use = keys.macOSUse(hand) {

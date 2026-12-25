@@ -1,7 +1,7 @@
 import AppKit
 import PadKit
 
-/// Something that fills the cards. The switcher that comes with Padsnap uses this too, like any other plugin.
+/// Something that fills the cards.
 protocol CardSource {
     var id: String { get }
     /// May block, so call it off the main thread. Must return at least one entry.
@@ -12,7 +12,6 @@ struct Entry {
     enum Pick {
         case window(pid_t, AXUIElement)
         case app(NSRunningApplication)
-        case item(Plugin, String)
         case nothing
     }
     var card: Card
@@ -49,25 +48,5 @@ struct WindowsSource: CardSource {
         all.sort { ($0.window ?? 0) < ($1.window ?? 0) }
         guard all.isEmpty else { return all }
         return [Entry(Card(title: name, detail: "No open windows", icon: app?.icon), app.map { .app($0) } ?? .nothing)]
-    }
-}
-
-struct PluginCards: CardSource {
-    let plugin: Plugin
-    var id: String { plugin.manifest.id }
-    var name: String { plugin.manifest.name }
-    var icon: NSImage? { Card.symbol(plugin.manifest.icon) }
-    func entries(for pid: pid_t) -> [Entry] {
-        do {
-            let items = try plugin.items(frontApp: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier)
-            if items.isEmpty { return [Entry(Card(title: "Nothing here", detail: name, icon: icon), .nothing)] }
-            return items.map { item in
-                let file = item.image.map { plugin.folder.appendingPathComponent($0).resolvingSymlinksInPath() }
-                let image = file.flatMap { $0.path.hasPrefix(plugin.folder.path + "/") ? NSImage(contentsOf: $0) : nil }
-                return Entry(Card(title: item.title, detail: item.detail ?? "", icon: image ?? Card.symbol(item.symbol ?? plugin.manifest.icon)), .item(plugin, item.id))
-            }
-        } catch {
-            return [Entry(Card(title: "\(name) did not work", detail: error.localizedDescription, icon: Card.symbol("exclamationmark.triangle")), .nothing)]
-        }
     }
 }

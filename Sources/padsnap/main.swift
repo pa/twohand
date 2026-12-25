@@ -36,17 +36,11 @@ final class App: NSObject, NSApplicationDelegate {
     private var early = 0 // steps made before they arrived
     private var asked = Set<CGWindowID>() // pictures already requested
     private var request = 0 // only the newest request may show its cards
-    private let scripts = DispatchQueue(label: "padsnap.plugins", qos: .userInitiated, attributes: .concurrent)
     private var placements = 0 // counts windows placed by hand
     private var wantedPreviews = false
     private var undo: [(window: AXUIElement, frame: CGRect)] = [] { didSet { settle(undo.map(\.window)) } }
     /// Windows the user has placed or picked. Their size is the user's choice, so a pick never fills the screen with them.
     private var settled = Set<CGWindowID>()
-
-    private let sound = DispatchQueue(label: "padsnap.levels", qos: .userInteractive)
-    private var levels: [Control: Double] = [:], muted = false
-    private var before: (levels: [Control: Double], muted: Bool) = ([:], false) // for Esc
-    private var writing = Set<Control>()
 
     private enum Side { case apps, plugins }
     private var deckSide = Side.apps, deckPage = 0
@@ -189,13 +183,6 @@ final class App: NSObject, NSApplicationDelegate {
         case .page(let d): turnPage(by: d)
         case .side(let d): turnSide(d)
         case .peek(let i): peek(i)
-        case .adjust(let c, let d): adjust(c, d)
-        case .mute:
-            muted.toggle(); tick()
-            overlay.setControl(.volume, levels[.volume], muted: muted)
-            let on = muted
-            sound.async { Levels.isMuted = on }
-        case .revert: revert()
         case .tidy: tidy()
         case .undo:
             tick()
@@ -227,8 +214,7 @@ final class App: NSObject, NSApplicationDelegate {
         switch mode {
         case .windows, .switcher: break // the gestures say what to show
         case .launcher: deckSide = .apps; deckPage = 0; showDeck()
-        case .controls: showControls()
-        case .cards: if let f = settings.features.first(where: { $0.mode == mode }) { showPlugin(f) }
+        case .cards: break // only the deck opens these, and it shows them itself
         }
     }
 
@@ -286,7 +272,7 @@ final class App: NSObject, NSApplicationDelegate {
         let open = Set(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.compactMap(\.bundleIdentifier))
         let squares = (0..<Deck.size).map { i -> Overlay.Square? in
             guard let id = deck[deckPage * Deck.size + i] else { return nil }
-            if deckSide == .plugins { return settings.features.first { $0.id == id }.map { .init(name: $0.name, icon: $0.icon) } }
+            if deckSide == .plugins { return Feature.all.first { $0.id == id }.map { .init(name: $0.name, icon: $0.icon) } }
             return InstalledApp(id: id).map { .init(name: $0.name, icon: $0.icon, isOpen: open.contains(id)) }
         }
         overlay.showDeck(squares, sides: ["Apps", "Plugins"], side: deckSide == .apps ? 0 : 1, page: deckPage, of: deck.pages, turn: turn)
@@ -312,7 +298,7 @@ final class App: NSObject, NSApplicationDelegate {
     private func launch(_ i: Int, _ keysDown: Bool) {
         guard let id = deck[deckPage * Deck.size + i] else { return }
         if deckSide == .plugins {
-            if keysDown, let f = settings.features.first(where: { $0.id == id }) { enter(f) }
+            if keysDown, let f = Feature.all.first(where: { $0.id == id }) { enter(f) }
             return
         }
         guard let app = InstalledApp(id: id) else { NSSound.beep(); return }
@@ -341,49 +327,8 @@ final class App: NSObject, NSApplicationDelegate {
         switch f.mode {
         case .windows: overlay.clearHighlight(); tick()
         case .switcher: show(AppsSource())
-        case .controls: showControls()
-        default: showPlugin(f)
+        default: break
         }
-    }
-
-    // MARK: Controls
-
-    private func showControls() {
-        muted = Levels.isMuted
-        levels = [.brightness: Levels.get(.brightness), .volume: Levels.get(.volume)].compactMapValues { $0 }
-        before = (levels, muted)
-        overlay.showControls(brightness: levels[.brightness], volume: levels[.volume], muted: muted)
-    }
-
-    private func adjust(_ c: Control, _ d: Double) {
-        guard let old = levels[c] else { return }
-        let new = min(1, max(0, old + d))
-        guard new != old else { return }
-        if new == 0 || new == 1 { tick() } // the end of the range
-        levels[c] = new
-        if c == .volume && muted { muted = false; sound.async { Levels.isMuted = false } }
-        overlay.setControl(c, new, muted: c == .volume && muted)
-        write(c)
-    }
-
-    /// Setting the volume can take longer than a frame, so only the newest level is written.
-    private func write(_ c: Control) {
-        guard writing.insert(c).inserted else { return }
-        DispatchQueue.main.async {
-            self.writing.remove(c)
-            guard let level = self.levels[c] else { return }
-            self.sound.async { Levels.set(c, level) }
-        }
-    }
-
-    private func revert() {
-        levels = before.levels; muted = before.muted
-        let (old, mute) = before
-        sound.async { old.forEach { Levels.set($0.key, $0.value) }; Levels.isMuted = mute }
-    }
-
-    private func showPlugin(_ f: Feature) {
-        if let p = f.plugin { show(PluginCards(plugin: p)) }
     }
 
     private func show(_ wanted: CardSource, of app: pid_t? = nil) {
@@ -393,7 +338,7 @@ final class App: NSObject, NSApplicationDelegate {
         let front = app ?? entries.flatMap { $0.indices.contains(selected) ? $0[selected].pid : nil } ?? pid
         request += 1; loading = true; early = 0
         let current = session, request = request
-        (source is PluginCards ? scripts : ax).async {
+        ax.async {
             let new = source.entries(for: front)
             DispatchQueue.main.async {
                 guard self.session == current, self.request == request else { return }
@@ -465,14 +410,6 @@ final class App: NSObject, NSApplicationDelegate {
         switch entry.pick {
         case .window(let pid, let w): aim(at: pid, window: w) { Windows.focus(w, pid: pid) }
         case .app(let app): aim(at: app.processIdentifier) { Windows.activate(app) }
-        case .item(let plugin, let id):
-            let app = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
-            scripts.async {
-                do { try plugin.pick(id, frontApp: app) } catch {
-                    log.error("plugin \(plugin.manifest.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                    DispatchQueue.main.async { NSSound.beep() }
-                }
-            }
         case .nothing: break
         }
     }
@@ -571,18 +508,6 @@ final class App: NSObject, NSApplicationDelegate {
         func overlap(_ s: NSScreen) -> CGFloat { let i = flip(s.frame).intersection(window); return i.isNull ? 0 : i.width * i.height }
         return NSScreen.screens.max { overlap($0) < overlap($1) }
     }
-}
-
-// For people writing plugins: Padsnap.app/Contents/MacOS/padsnap --check <plugin folder>
-if let i = CommandLine.arguments.firstIndex(of: "--check"), CommandLine.arguments.count > i + 1 {
-    var report: String, ok = false
-    do {
-        let p = try Plugin(folder: URL(fileURLWithPath: CommandLine.arguments[i + 1])), items = try p.items(frontApp: nil)
-        report = "\(p.manifest.name) works. It listed \(items.count) items.\n" + items.map { "  \($0.title)\($0.detail.map { " (\($0))" } ?? "")\n" }.joined()
-        ok = true
-    } catch { report = "Problem: \(error.localizedDescription)\n" }
-    print(report, terminator: "")
-    exit(ok ? 0 : 1)
 }
 
 let app = NSApplication.shared

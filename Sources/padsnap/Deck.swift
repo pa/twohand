@@ -110,7 +110,7 @@ struct DeckEditor: View {
     }
 
     private func square(_ i: Int) -> some View {
-        let id = deck[i], app = plugins ? nil : id.flatMap(InstalledApp.init(id:)), feature = plugins ? settings.features.first { $0.id == id } : nil
+        let id = deck[i], app = plugins ? nil : id.flatMap(InstalledApp.init(id:)), feature = plugins ? Feature.all.first { $0.id == id } : nil
         let name = app?.name ?? feature?.name
         return Button { if !plugins { choosing = i } } label: {
             VStack(spacing: 4) {

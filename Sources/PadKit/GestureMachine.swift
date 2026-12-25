@@ -10,7 +10,6 @@ public struct Touch: Equatable, Sendable {
 /// What the cards show.
 public enum List: Equatable, Sendable { case apps, windows, items }
 
-public enum Control: Equatable, Sendable { case brightness, volume }
 
 public enum Effect: Equatable, Sendable {
     case ready(continuing: Bool) // a hotkey went down; nothing shows yet. Continuing means another plugin just handed over.
@@ -28,9 +27,6 @@ public enum Effect: Equatable, Sendable {
     case page(Int) // deck: +1 is the next page
     case side(Int) // deck: -1 is apps, +1 is plugins
     case peek(Int) // two-finger tap on the deck: this app's windows
-    case adjust(Control, by: Double) // 1 is the whole range
-    case mute
-    case revert // cancelled: put the controls back
     case tidy
     case undo
     case close // hide, but the keys go on to another plugin
@@ -43,7 +39,7 @@ public struct GestureMachine {
     static let padWidth = 122.0, padHeight = 74.0 // mm
     static let growDistance = 12.0, growSlack = 2.0 // a short slide adds one cell; the slack stops flicker
     static let openDistance = 6.0, stepDistance = 7.0, stepSlack = 1.0
-    static let swipeDistance = 10.0, fullSlide = 60.0, nudge = 2.0
+    static let swipeDistance = 10.0, nudge = 2.0
     static let pageDistance = 14.0
     static let middle = 0.06 // the strip each side of the centre that belongs to neither half: 15 mm in all
     static let tapTime = 0.35, tapDistance = 5.0
@@ -57,7 +53,6 @@ public struct GestureMachine {
         case list(List, anchor: Double?) // no anchor while no finger is down: the cards wait
         case multi
         case swipe(Span?) // two fingers; nil until they move far enough
-        case controls(last: Double?) // the finger's height in mm, nil while no finger is down
         case deck(Int?, touch: DeckTouch?) // the chosen square; no touch while no finger is down
     }
 
@@ -183,12 +178,10 @@ public struct GestureMachine {
         }
     }
 
-    /// `reverting` also puts back what the controls changed.
-    public mutating func cancel(reverting: Bool = false) -> [Effect] {
+    public mutating func cancel() -> [Effect] {
         guard isActive else { return [] }
-        let revert = reverting && shown && mode == .controls
         state = .idle; blocked = true
-        return revert ? [.revert, .hide] : [.hide]
+        return [.hide]
     }
 
     /// The Undo key. First drops a placement that has not happened yet. Nil means the key is not for us.
@@ -211,7 +204,6 @@ public struct GestureMachine {
         case .switcher: state = .list(.apps, anchor: nil)
         case .cards: state = .list(.items, anchor: nil)
         case .launcher: state = .deck(nil, touch: nil)
-        case .controls: state = .controls(last: nil)
         }
     }
 
@@ -227,7 +219,6 @@ public struct GestureMachine {
         case .waitForLift: return []
         case .list(let list, let anchor): return browse(list, anchor, touches, at: time)
         case .deck(let cell, let touch): return deck(cell, touch, touches, at: time)
-        case .controls(let last): return adjust(last, touches, at: time)
         default: break
         }
 
@@ -244,7 +235,6 @@ public struct GestureMachine {
             effects.append(.begin(mode))
         }
         follow(touches)
-        if mode == .controls { return effects + adjust(nil, touches, at: time) }
         if mode != .windows { return effects + open(touches[0]) }
 
         switch state {
@@ -282,21 +272,6 @@ public struct GestureMachine {
         dot = CGPoint(x: Double(span.cols.lowerBound + span.cols.upperBound + 1) / 2 / n, y: Double(span.rows.lowerBound + span.rows.upperBound + 1) / 2 / n)
         state = .swipe(span)
         return span == now ? [] : [.preview(span)]
-    }
-
-    /// Slides on the left half change the brightness, on the right half the volume.
-    private mutating func adjust(_ last: Double?, _ touches: [Touch], at time: Double) -> [Effect] {
-        if last == nil { startTime = time; origins = [:]; moved = 0; maxFingers = 0; firstID = touches[0].id }
-        follow(touches)
-        guard maxFingers == 1, let t = touches.first(where: { $0.id == firstID }), let origin = origins[firstID] else {
-            state = .controls(last: 0) // two fingers only mute
-            return []
-        }
-        let y = t.y * Self.padHeight
-        guard let last else { state = .controls(last: y); return [] }
-        guard abs(y - last) > 0, moved >= Self.nudge else { return [] } // a finger that lands is not yet a slide
-        state = .controls(last: y)
-        return [.adjust(origin.x < 0.5 ? .brightness : .volume, by: (y - last) / Self.fullSlide)]
     }
 
     private mutating func follow(_ touches: [Touch]) {
@@ -411,9 +386,6 @@ public struct GestureMachine {
             state = .waiting(s)
             return []
         case .waiting: return []
-        case .controls:
-            state = .controls(last: nil)
-            return maxFingers == 2 && quick ? [.mute] : []
         case .multi, .swipe:
             state = .armed
             return maxFingers == 2 && quick ? [.tidy] : []

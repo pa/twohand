@@ -50,9 +50,6 @@ public final class Overlay: NSPanel {
     private let padClip = FlippedView() // keeps the sliding keys inside the card
     private let fingerDot = CALayer(), sidesLabel = NSTextField(labelWithString: ""), sidesStage = FlippedView()
     private lazy var sidesBox = Self.glass(around: sidesStage, radius: 16)
-    private let barStage = NSView()
-    private lazy var bars = Self.glass(around: barStage, radius: 34)
-    private var levels: [(bar: CALayer, fill: CALayer, icon: NSImageView)] = [] // brightness, volume
     private let titleLabel = NSTextField(labelWithString: ""), detailLabel = NSTextField(labelWithString: "")
     private var cards: [Card] = [], cardLayers: [CardLayer] = []
     private var grid = 3
@@ -66,7 +63,6 @@ public final class Overlay: NSPanel {
     private static let flowSize = CGSize(width: 980, height: 400), floor: CGFloat = 122 // where the cards stand
     private static let padCardSize = CGSize(width: 600, height: 364), padCardOrigin = CGPoint(x: 40, y: 20) // the shape of the trackpad
     private static let deckSize = CGSize(width: 680, height: 432)
-    private static let barSize = CGSize(width: 84, height: 200), barInset: CGFloat = 16
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private var stage: CGRect { miniStage.bounds.insetBy(dx: Self.miniInset, dy: Self.miniInset) }
 
@@ -79,7 +75,7 @@ public final class Overlay: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         appearance = NSAppearance(named: .darkAqua)
         contentView = root
-        [root, miniStage, flowStage, deckStage, barStage].forEach { $0.wantsLayer = true }
+        [root, miniStage, flowStage, deckStage].forEach { $0.wantsLayer = true }
 
         let accent = NSColor.controlAccentColor
         outline.borderColor = accent.cgColor; outline.borderWidth = 3; outline.cornerRadius = 14
@@ -115,22 +111,7 @@ public final class Overlay: NSPanel {
         sidesBox.frame.size = CGSize(width: 180, height: 32)
         sidesLabel.frame = CGRect(x: 0, y: 8, width: 180, height: 17)
         sidesStage.addSubview(sidesLabel)
-        for i in 0..<2 {
-            let bar = CALayer(), fill = CALayer(), size = Self.barSize
-            bar.frame = CGRect(x: Self.barInset + CGFloat(i) * (size.width + Self.barInset), y: Self.barInset, width: size.width, height: size.height)
-            bar.cornerRadius = 22; bar.cornerCurve = .continuous; bar.masksToBounds = true
-            bar.backgroundColor = NSColor.white.withAlphaComponent(0.14).cgColor
-            fill.backgroundColor = NSColor.white.withAlphaComponent(0.92).cgColor
-            fill.anchorPoint = .zero
-            fill.bounds = CGRect(origin: .zero, size: size)
-            bar.addSublayer(fill)
-            barStage.layer?.addSublayer(bar)
-            let icon = NSImageView(frame: CGRect(x: bar.frame.midX - 16, y: bar.frame.minY + 16, width: 32, height: 32))
-            icon.symbolConfiguration = .init(pointSize: 22, weight: .medium)
-            barStage.addSubview(icon)
-            levels.append((bar, fill, icon))
-        }
-        for v in [mini, flow, deck, bars, sidesBox] { v.alphaValue = 0; root.addSubview(v) }
+        for v in [mini, flow, deck, sidesBox] { v.alphaValue = 0; root.addSubview(v) }
     }
 
     /// The content sits on top of the glass, not inside it, because glass tints whatever it contains.
@@ -158,7 +139,7 @@ public final class Overlay: NSPanel {
         previewing = false
         setFrame(screen.visibleFrame, display: true)
         animate(0) { layOut() }
-        [flow, deck, bars, sidesBox].forEach { $0.alphaValue = 0 }
+        [flow, deck, sidesBox].forEach { $0.alphaValue = 0 }
         deckPage?.removeFromSuperview(); deckPage = nil; keys = []
         mini.alphaValue = pad ? 1 : 0
         if !showing { alphaValue = 0 }
@@ -175,8 +156,6 @@ public final class Overlay: NSPanel {
         row.bounds = CGRect(origin: .zero, size: flow.frame.size)
         row.position = CGPoint(x: w / 2, y: Self.flowSize.height * row.anchorPoint.y)
         deck.frame = CGRect(x: (b.width - Self.deckSize.width) / 2, y: (b.height - Self.deckSize.height) / 2, width: Self.deckSize.width, height: Self.deckSize.height)
-        let barsSize = CGSize(width: Self.barSize.width * 2 + Self.barInset * 3, height: Self.barSize.height + Self.barInset * 2)
-        bars.frame = CGRect(x: (b.width - barsSize.width) / 2, y: b.height - barsSize.height - 48, width: barsSize.width, height: barsSize.height)
         titleLabel.frame = CGRect(x: 60, y: 48, width: w - 120, height: 22)
         detailLabel.frame = CGRect(x: 60, y: 26, width: w - 120, height: 18)
 
@@ -313,28 +292,6 @@ public final class Overlay: NSPanel {
         let old = cardLayers
         cardLayers = []; cards = []
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { old.forEach { $0.slot.removeFromSuperlayer() } }
-    }
-
-    // MARK: Controls
-
-    /// Nil draws a control that cannot be changed.
-    public func showControls(brightness: Double?, volume: Double?, muted: Bool) {
-        animate(0) { setControl(.brightness, brightness, muted: false); setControl(.volume, volume, muted: muted) }
-        showSides(nil)
-        fade(mini, to: 0, 0.12); fade(flow, to: 0, 0.12); fade(deck, to: 0, 0.12)
-        fade(bars, to: 1, 0.14)
-    }
-
-    public func setControl(_ c: Control, _ level: Double?, muted: Bool) {
-        let (bar, fill, icon) = levels[c == .brightness ? 0 : 1], shown = muted ? 0 : level ?? 0
-        animate(0.08) {
-            fill.position = CGPoint(x: 0, y: CGFloat(shown - 1) * Self.barSize.height)
-            bar.opacity = level == nil ? 0.35 : 1
-        }
-        let name = c == .brightness ? "sun.max.fill" : level == nil || muted || shown == 0 ? "speaker.slash.fill" : shown < 0.34 ? "speaker.wave.1.fill" : shown < 0.67 ? "speaker.wave.2.fill" : "speaker.wave.3.fill"
-        icon.image = NSImage(systemSymbolName: name, accessibilityDescription: c == .brightness ? "Brightness" : "Volume")
-        icon.contentTintColor = shown > 0.16 ? NSColor(white: 0.3, alpha: 1) : .white // the fill runs behind the icon
-        icon.alphaValue = level == nil ? 0.35 : 1
     }
 
     // MARK: Deck

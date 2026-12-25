@@ -1,7 +1,6 @@
 # Roadmap
 
 - "This app" hotkey: one hotkey whose plugin depends on the app in front. Pressing it again moves to that app's next plugin.
-- Brightness on external monitors. Only the built-in screen works today.
 
 ## Plugins from other people
 
@@ -12,4 +11,6 @@ Only the built-in plugins ship for now. Before anyone else can add one, this nee
 - **Live connection.** Sliders and maps need answers faster than starting a program for each question.
 - **Safety.** A plugin is a program with full access to the user's files. Decide on review, signing or a sandbox first.
 - **Several plugins for one app.** See "This app" hotkey above.
-- **Test.** Browser tabs and Agents both work on the format without changing it.
+- **Test.** Two new plugins work on the format without changing it.
+
+Commit d56471f has the first version of custom plugins, with Agents as the example.

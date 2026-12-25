@@ -167,7 +167,7 @@ final class Input {
                 return true
             }
             // Any other key ends the session, so Fn+arrow and similar still work. Only Esc is consumed.
-            emit(machine.cancel(reverting: code == Self.escKey))
+            emit(machine.cancel())
             if code == Self.escKey { swallowedKeys.insert(Int(code)) }
             return code == Self.escKey
         case .keyUp:

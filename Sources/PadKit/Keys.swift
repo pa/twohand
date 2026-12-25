@@ -89,6 +89,6 @@ public struct Hotkey: Hashable, Sendable {
 
 /// What a hotkey opens.
 public enum Mode: Hashable, Sendable {
-    case windows, switcher, launcher, controls
-    case cards(String) // a plugin, by id
+    case windows, switcher, launcher
+    case cards(String) // one list, by id
 }
