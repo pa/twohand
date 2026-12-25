@@ -29,7 +29,7 @@ Let go of the keys to confirm. `Z` undoes the last window change and `Esc` cance
 
 Twohand needs macOS 14 or later and a trackpad.
 
-1. Download the DMG from [Releases](https://github.com/pa/twohand/releases/latest) and drag Twohand onto Applications. Open it from there.
+1. [Download Twohand.dmg](https://github.com/pa/twohand/releases/latest/download/Twohand.dmg) and drag Twohand onto Applications. Open it from there.
 2. macOS stops it the first time, because Twohand is not registered with Apple. Click **Done**.
 3. Open System Settings > Privacy & Security, scroll down, and click **Open Anyway**. You do this once.
 
