@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Makes an update in build/release: the zipped app and appcast.xml, the list the app checks.
+# Makes a release in build/release: the DMG, which is both the download and the update, and appcast.xml, the list the app checks.
 # Usage: FEED_URL=https://.../appcast.xml DOWNLOAD_URL=https://.../ ./release.sh
 # Put the version in VERSION first. Updates are signed with a key from the Keychain (account "twohand");
 # set KEY_FILE to use a file instead. Losing the key means installed apps refuse every later update.
@@ -13,6 +13,6 @@ else key=(--account twohand); PUBLIC_KEY=$($tools/generate_keys --account twohan
 export FEED_URL PUBLIC_KEY
 ./build.sh
 out=${OUT:-build/release}; mkdir -p "$out"
-ditto -c -k --sequesterRsrc --keepParent "${APP:-build/Twohand.app}" "$out/Twohand-${VERSION:-$(<VERSION)}.zip"
+./dmg.sh "$out/Twohand-${VERSION:-$(<VERSION)}.dmg"
 $tools/generate_appcast "${key[@]}" --download-url-prefix "$DOWNLOAD_URL" "$out"
 echo "ready in $out"

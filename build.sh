@@ -5,7 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 swift build -c release --product twohand
 app=${APP:-build/Twohand.app} version=${VERSION:-$(<VERSION)}
-rm -rf "$app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks"
+rm -rf "$app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
+cp Artwork/AppIcon.icns "$app/Contents/Resources/"
 cp -R .build/release/Sparkle.framework "$app/Contents/Frameworks/"
 cp .build/release/twohand "$app/Contents/MacOS/twohand"
 cat > "$app/Contents/Info.plist" <<P
@@ -15,6 +16,7 @@ cat > "$app/Contents/Info.plist" <<P
 <key>CFBundleIdentifier</key><string>${BUNDLE_ID:-io.github.pa.twohand}</string>
 <key>CFBundleName</key><string>Twohand</string>
 <key>CFBundleExecutable</key><string>twohand</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>CFBundleVersion</key><string>$version</string>
