@@ -24,7 +24,7 @@ struct Feature: Identifiable {
                 mode: .switcher, suggestion: Hotkey(.fn), options: { AnyView(SwitcherOptions()) }),
         Feature(id: "launcher", name: "Deck", symbol: "square.grid.3x3",
                 help: "Your apps and plugins, always in the same place. Touch one and let go of the keys, or tap several in a row. Swipe two fingers up or down for more pages, sideways for plugins.",
-                mode: .launcher, suggestion: Hotkey(.fn, key: 49), options: { AnyView(DeckOptions()) }),
+                mode: .launcher, suggestion: Hotkey([.fn, .shift]), options: { AnyView(DeckOptions()) }),
     ]
 }
 
