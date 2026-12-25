@@ -4,7 +4,9 @@ import PackageDescription
 let package = Package(
     name: "twohand",
     platforms: [.macOS(.v14)],
-    dependencies: [.package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.1")],
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.1"),
+    ],
     targets: [
         // Declarations for Apple's private MultitouchSupport framework.
         .target(name: "CMultitouch", linkerSettings: [
