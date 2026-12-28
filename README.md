@@ -25,6 +25,8 @@ You choose the hotkeys. These are the ones Twohand suggests for the left hand.
 
 Once your fingers know the way, you can turn off what a plugin shows on the screen. The gestures stay the same.
 
+You can go on with an app from the Deck. Touch it and let go of `⇧`, then slide on the right half for its windows, or press `control` to place its window.
+
 Let go of the keys to confirm. `Z` undoes the last window change and `Esc` cancels.
 
 ## Install

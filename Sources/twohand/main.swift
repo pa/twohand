@@ -42,6 +42,12 @@ final class App: NSObject, NSApplicationDelegate {
     /// Windows the user has placed or picked. Their size is the user's choice, so a pick never fills the screen with them.
     private var settled = Set<CGWindowID>()
 
+    /// An app from the deck that may not have a window yet.
+    private final class Opening { var place: ((AXUIElement) -> Void)? }
+    private var opening: Opening?
+    /// Fills the screen with the app from the deck once the keys are up, unless its window was placed by then.
+    private var fillLater: (() -> Void)?
+
     private enum Side { case apps, plugins }
     private var deckSide = Side.apps, deckPage = 0
 
@@ -195,6 +201,7 @@ final class App: NSObject, NSApplicationDelegate {
         case .close: close()
         case .hide:
             close()
+            fillLater?(); fillLater = nil; opening = nil
             session += 1; pair = nil; pictures = [:]; asked = []
             if wantedPreviews && !Previews.allowed && !UserDefaults.standard.bool(forKey: "askedForPreviews") { askForPreviews() }
         }
@@ -238,8 +245,9 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     /// Makes an app the subject of the next gestures. `picking` brings it to the front, off the main thread,
-    /// and then its window fills the screen unless it is already in the layout.
-    private func aim(at pid: pid_t, window: AXUIElement? = nil, picking: (() -> Void)? = nil) {
+    /// and then its window fills the screen unless it is already in the layout. `waits` leaves that until the keys are up.
+    private func aim(at pid: pid_t, window: AXUIElement? = nil, waits: Bool = false, picking: (() -> Void)? = nil) {
+        fillLater = nil; opening = nil
         let before = target, padding = padding, placements = placements
         self.pid = pid
         target = window
@@ -251,8 +259,9 @@ final class App: NSObject, NSApplicationDelegate {
             let id = w.flatMap(Windows.id)
             DispatchQueue.main.async {
                 // Picking the window you are already in changes nothing.
-                if picking != nil, self.placements == placements, let w, let frame, before.map({ !CFEqual($0, w) }) ?? true, let s = Self.screen(for: frame),
-                   id.map({ self.settled.insert($0).inserted }) ?? true {
+                let fill = {
+                    guard picking != nil, self.placements == placements, let w, let frame, before.map({ !CFEqual($0, w) }) ?? true, let s = Self.screen(for: frame),
+                          id.map({ self.settled.insert($0).inserted }) ?? true else { return }
                     let area = Self.flip(s.visibleFrame)
                     if !Span.isTile(frame, in: area, padding: padding) {
                         self.ax.async {
@@ -262,6 +271,7 @@ final class App: NSObject, NSApplicationDelegate {
                         }
                     } else { log.notice("picked \(NSStringFromRect(frame), privacy: .public) already in place") }
                 }
+                if !waits || self.session != current { fill() } else if self.pid == pid { self.fillLater = fill }
                 guard self.session == current, self.pid == pid else { return }
                 self.target = w
                 if let frame, let s = Self.screen(for: frame), s != self.screen {
@@ -312,10 +322,36 @@ final class App: NSObject, NSApplicationDelegate {
         guard let app = InstalledApp(id: id) else { NSSound.beep(); return }
         if practicing { tick(); setup?.tour.opened(app.name); return }
         let running = NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == id && $0.activationPolicy == .regular }
-        if let running { aim(at: running.processIdentifier) { Windows.activate(running) } }
+        fillLater?()
+        aim(at: running?.processIdentifier ?? 0, waits: true, picking: running.map { app in { Windows.activate(app) } })
+        let opening = Opening()
+        self.opening = opening
         // Also for an app that is open: it makes a window if there is none, as a click in the Dock does.
-        NSWorkspace.shared.openApplication(at: app.url, configuration: .init()) { _, error in
+        NSWorkspace.shared.openApplication(at: app.url, configuration: .init()) { app, error in
             if let error { log.error("open \(id, privacy: .public): \(error.localizedDescription, privacy: .public)"); DispatchQueue.main.async { NSSound.beep() } }
+            guard let app else { return }
+            DispatchQueue.main.async {
+                if self.opening === opening { self.pid = app.processIdentifier }
+                self.waitForWindow(of: app.processIdentifier, opening, until: Date() + 15)
+            }
+        }
+    }
+
+    /// An app that was not open has no window at first. Its first one becomes the target, and gets the place chosen in the meantime.
+    private func waitForWindow(of pid: pid_t, _ opening: Opening, until end: Date) {
+        ax.async {
+            let window = Windows.list(pid: pid).first?.element
+            DispatchQueue.main.async {
+                let isCurrent = self.opening === opening
+                guard isCurrent || opening.place != nil else { return }
+                guard let window else {
+                    guard Date() < end else { if opening.place != nil { NSSound.beep() }; return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.waitForWindow(of: pid, opening, until: end) }
+                    return
+                }
+                if isCurrent { self.opening = nil; if self.target == nil { self.target = window } }
+                opening.place?(window)
+            }
         }
     }
 
@@ -444,7 +480,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     private func sideBySide(_ left: Entry, _ right: Entry) {
-        placements += 1
+        placements += 1; opening = nil
         let area = Self.flip(screen.visibleFrame), padding = padding, usable = area.insetBy(dx: padding, dy: padding)
         let current = session
         ax.async {
@@ -481,16 +517,18 @@ final class App: NSObject, NSApplicationDelegate {
             return
         }
         placements += 1 // a pick still in progress must not fill over this
-        guard let w = target else { NSSound.beep(); return }
         let area = Self.flip(screen.visibleFrame), want = span.frame(in: area, padding: padding), usable = area.insetBy(dx: padding, dy: padding)
-        ax.async {
-            guard let old = Windows.frame(w), let got = Windows.place(w, want, on: usable) else {
-                DispatchQueue.main.async { NSSound.beep() }
-                return
+        let place = { (w: AXUIElement) in
+            self.ax.async {
+                guard let old = Windows.frame(w), let got = Windows.place(w, want, on: usable) else {
+                    DispatchQueue.main.async { NSSound.beep() }
+                    return
+                }
+                log.notice("placed want \(NSStringFromRect(want), privacy: .public) got \(NSStringFromRect(got), privacy: .public)")
+                DispatchQueue.main.async { self.undo = [(w, old)] }
             }
-            log.notice("placed want \(NSStringFromRect(want), privacy: .public) got \(NSStringFromRect(got), privacy: .public)")
-            DispatchQueue.main.async { self.undo = [(w, old)] }
         }
+        if let target { place(target) } else if let opening { opening.place = place } else { NSSound.beep() }
     }
 
     /// Gives every visible window on this screen exact padding, in the place closest to where it is.

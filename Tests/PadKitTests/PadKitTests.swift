@@ -559,6 +559,70 @@ final class PadKitTests: XCTestCase {
         }
     }
 
+    func testDeckPickGoesOnToTheNextPlugin() {
+        let deck: Keys = [.fn, .shift], all: Keys = [.fn, .shift, .control]
+        func picked(lifted: Bool = true) -> GestureMachine {
+            var m = GestureMachine(); m.grid = 3
+            m.hotkeys = [Hotkey(.fn): .switcher, Hotkey([.fn, .control]): .windows, Hotkey(deck): .launcher]
+            _ = m.keys(.fn); _ = m.keys(deck)
+            XCTAssertEqual(m.touches([t(0.9, 0.9)], at: 0), [.begin(.launcher), .hover(2)])
+            if lifted { _ = m.touches([], at: 0.1) }
+            return m
+        }
+        let handOver: [Effect] = [.launch(2, keysDown: false), .close, .ready(continuing: true)]
+
+        var m = picked()
+        XCTAssertEqual(m.keys(.fn), handOver)
+        XCTAssertNil(m.revealDelay) // the switcher waits for a touch
+        XCTAssertEqual(m.touches([t(0.8, 0.5)], at: 1), [.begin(.switcher), .openList(.windows)])
+        m = picked()
+        XCTAssertEqual(m.keys(.fn), handOver)
+        XCTAssertEqual(m.keys([]), [.hide]) // letting go of both keys opens it once
+
+        m = picked()
+        _ = m.keys(.fn)
+        XCTAssertEqual(m.keys([.fn, .control]), [.ready(continuing: true)])
+        XCTAssertEqual(m.touches([t(0.1, 0.9)], at: 1), [.begin(.windows), .preview(c(0, 0))])
+        XCTAssertEqual(m.keys([]), [.snap(c(0, 0)), .hide])
+
+        m = picked() // Control before Shift is up
+        XCTAssertEqual(m.keys(all), [])
+        XCTAssertEqual(m.keys([.fn, .control]), handOver)
+        XCTAssertEqual(m.touches([t(0.1, 0.9)], at: 1), [.begin(.windows), .preview(c(0, 0))])
+
+        for fnHasAPlugin in [true, false] { // with the finger still down
+            m = picked(lifted: false)
+            if !fnHasAPlugin { m.hotkeys[Hotkey(.fn)] = nil }
+            XCTAssertEqual(m.keys(.fn) + m.keys([.fn, .control]), handOver + (fnHasAPlugin ? [.ready(continuing: true)] : []))
+            XCTAssertEqual(m.touches([t(0.9, 0.8)], at: 1), []) // that finger chose the app, so it does not place
+            _ = m.touches([], at: 1.1)
+            XCTAssertEqual(m.touches([t(0.1, 0.9)], at: 2), [.begin(.windows), .preview(c(0, 0))])
+        }
+
+        m = picked() // opened with a tap
+        _ = m.touches([t(0.9, 0.9, 2)], at: 1)
+        XCTAssertEqual(m.touches([], at: 1.1), [.launch(2, keysDown: true)])
+        XCTAssertEqual(m.keys(.fn), [.close, .ready(continuing: true)])
+    }
+
+    func testDeckStaysWithoutAPick() {
+        var m = GestureMachine()
+        m.hotkeys = [Hotkey(.fn): .switcher, Hotkey([.fn, .shift]): .launcher]
+        _ = m.keys([.fn, .shift]); _ = m.reveal()
+        XCTAssertEqual(m.keys(.fn), [])
+        XCTAssertEqual(m.touches([t(0.9, 0.9)], at: 0), [.hover(2)])
+        // A plugin only opens with a tap, so letting go does not leave the deck.
+        m = GestureMachine()
+        m.hotkeys = [Hotkey(.fn): .switcher, Hotkey([.fn, .shift]): .launcher]
+        _ = m.keys([.fn, .shift]); _ = m.reveal()
+        _ = m.touches([t(0.6, 0.5), t(0.8, 0.5, 2)], at: 0); _ = m.touches([t(0.6, 0.5), t(0.8, 0.5, 2)], at: 0.02)
+        XCTAssertEqual(m.touches([t(0.48, 0.5), t(0.68, 0.5, 2)], at: 0.1), [.side(1)])
+        _ = m.touches([], at: 0.2)
+        XCTAssertEqual(m.touches([t(0.1, 0.9, 3)], at: 1), [.hover(0)])
+        XCTAssertEqual(m.keys(.fn), [])
+        XCTAssertEqual(m.touches([], at: 1.1), [.launch(0, keysDown: true)])
+    }
+
     func testDeckTwoFingerTapShowsTheChosenAppsWindows() {
         var m = held([.fn, .option])
         _ = m.touches([t(0.9, 0.9)], at: 0); _ = m.touches([], at: 0.1)
