@@ -71,6 +71,8 @@ public struct GestureMachine {
     private var slid = false // and moved
     private var used = false // a finger touched the pad since the keys chose this plugin
     private var revealed: List? // the cards that opened before any touch
+    private var opened = false // a tap on the deck opened an app
+    private var onPlugins = false // the side of the deck
     /// Counts sessions, so a late `reveal` can tell that its own is over.
     public private(set) var starts = 0
     private var blocked = false // cancelled: nothing opens until every key is up
@@ -101,6 +103,7 @@ public struct GestureMachine {
 
     /// Call with every modifier that is down, each time one changes.
     /// Only Fn has to stay down. The other keys choose the plugin and can be let go.
+    /// Letting go of the deck's keys after picking an app goes on to the plugin of the keys still down, for that app.
     public mutating func keys(_ now: Keys) -> [Effect] {
         let added = !now.isSubset(of: modifiers)
         modifiers = now
@@ -113,6 +116,11 @@ public struct GestureMachine {
             defer { state = .idle }
             return commit() + [.hide]
         }
+        if hasPick {
+            if !held.modifiers.isSubset(of: now) {
+                if let next = hotkeys[Hotkey(now)] { return handOver(to: next, Hotkey(now)) }
+            } else if hotkeys[Hotkey(now)] == nil { return [] } // the next plugin's key went down before the deck's came up
+        }
         if !added || now == held.modifiers { return [] }
         guard let next = hotkeys[Hotkey(now)] else {
             // On the way to a longer hotkey, or typing a shortcut.
@@ -122,6 +130,12 @@ public struct GestureMachine {
         }
         if shown && fingersDown { return takeOver(next, Hotkey(now)) }
         return handOver(to: next, Hotkey(now))
+    }
+
+    /// Whether an app was picked on the deck. Plugins do not count: they only open with a tap.
+    private var hasPick: Bool {
+        guard case .deck(let cell, _) = state else { return false }
+        return opened || cell != nil && !onPlugins
     }
 
     /// A key that is not a modifier. Nil means it is not part of a hotkey.
@@ -138,7 +152,7 @@ public struct GestureMachine {
     }
 
     private mutating func start(_ next: Mode, _ hotkey: Hotkey, continuing: Bool) -> [Effect] {
-        mode = next; held = hotkey; shown = false; used = false; slid = false; revealed = nil; starts += 1
+        mode = next; held = hotkey; shown = false; used = false; slid = false; revealed = nil; opened = false; onPlugins = false; starts += 1
         state = fingersDown ? .waitForLift : .armed
         return [.ready(continuing: continuing)]
     }
@@ -352,6 +366,7 @@ public struct GestureMachine {
         switch touch.axis {
         case .sides where touch.steps == 0 && abs(left) >= Self.swipeDistance: // once per swipe
             touch.steps = 1
+            onPlugins = left > 0
             effects = [.side(left > 0 ? 1 : -1)]
         case .pages:
             // The first page turns early, so a short swipe is enough.
@@ -380,6 +395,7 @@ public struct GestureMachine {
             guard quick, let cell, let touch else { return [] }
             if maxFingers == 2 { return touch.axis == nil ? [.peek(cell)] : [] }
             guard maxFingers == 1, !touch.first else { return [] } // the first tap only shows the squares
+            if !onPlugins { opened = true }
             state = .deck(nil, touch: nil) // opened, so letting go must not open it again. The deck stays for the next tap.
             return [.launch(cell, keysDown: true)]
         case .span(let s), .swipe(let s?):
